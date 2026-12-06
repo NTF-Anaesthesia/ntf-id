@@ -32,7 +32,7 @@ for (const [bot, [level, admin]] of Object.entries(EXPECT)) {
   if (bot === 'admin') {
     // Bots act only on test addresses: the admin bot's People page lists no real person.
     const html = await (await fetch(`${base}/people`, { headers: { Cookie: cookie } })).text();
-    const emails = [...html.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+/g)].map((m) => m[0].toLowerCase());
+    const emails = [...html.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+/g)].map((m) => m[0].toLowerCase()).filter((e) => e !== 'name@gmail.com'); // the Add box's placeholder
     ok(/Everyone \(/.test(html) && emails.every((e) => e.endsWith('@example.com')), `admin bot sees test addresses only (${emails.length})`);
   }
   const cross = await fetch(`${base}/signout`, { method: 'POST', redirect: 'manual',
