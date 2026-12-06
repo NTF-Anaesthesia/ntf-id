@@ -51,7 +51,13 @@ export async function handle(request, env) {
   if (!route) return page('Not found', '<p>Not found.</p>', { status: 404 });
   const fn = route[request.method];
   if (!fn) return page('Not allowed', '<p>Not allowed.</p>', { status: 405 });
-  const cfg = config(env);
+  let cfg;
+  try {
+    cfg = config(env);
+  } catch (e) {
+    console.error('ntf-id config', e && e.message);
+    return page('Error', '<p>Something went wrong. Please try again.</p>', { status: 500 });
+  }
   // Every changing request: POST from this origin only. The test door is for scripts and checks its own secret.
   if (request.method === 'POST' && url.pathname !== '/test/session' && !sameOrigin(request, cfg.self)) {
     return page('Refused', '<p>Refused: this request did not come from this page.</p>', { status: 403 });
@@ -73,10 +79,10 @@ export async function sessionAndCookie(env, input, now = Date.now()) {
   const token = parseCookies(cookieHeaderOf(input))[SESSION_COOKIE];
   const found = await lookupSession(env.DB, token, now);
   if (!found) return { who: null, setCookie: null };
-  const cfg = config(env);
+  const domain = env.COOKIE_DOMAIN || 'anantf.com';
   return {
     who: found.who,
-    setCookie: found.renewed ? sessionCookie(token, cfg.domain, SESSION_TTL_MS / 1000) : null,
+    setCookie: found.renewed ? sessionCookie(token, domain, SESSION_TTL_MS / 1000) : null,
   };
 }
 
@@ -219,7 +225,7 @@ async function testSession(request, env) {
     return json({ error: 'refused' }, { status: 401 });
   }
   const body = await request.json().catch(() => ({}));
-  const member = await botMember(env.DB, body && body.bot);
+  const member = await botMember(env.DB, body && typeof body.bot === 'string' ? body.bot : '');
   if (!member) return json({ error: 'bot must be one of none, resident, senior, consultant, admin' }, { status: 400 });
   const token = await createSession(env.DB, member.id, { ttl: BOT_TTL_MS });
   await audit(env.DB, { actor: member.id, action: 'test-door', target: member.id });

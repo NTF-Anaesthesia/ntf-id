@@ -121,9 +121,15 @@ test('first sign-in binds sub to the invited, unbound, live row', async () => {
   assert.equal(who.id, id);
   assert.equal(who.level, 'resident');
   assert.equal(env.DB.raw.prepare('SELECT sub FROM members WHERE id = ?').get(id).sub, '1000001');
-  // Next time it is found by sub even if the email changed at Google.
+  // Next time it is found by sub even if the email changed at Google, and the row follows the new address.
   const again = await signIn({ claims: { email: 'ana.new@example.com' } });
-  assert.equal((await session(env, `__Secure-ntf_sid=${sid(again)}`)).id, id);
+  const who2 = await session(env, `__Secure-ntf_sid=${sid(again)}`);
+  assert.equal(who2.id, id);
+  assert.equal(who2.email, 'ana.new@example.com');
+  // ...unless another live row holds that address.
+  await invite('ana.other@example.com', 'none');
+  const third = await signIn({ claims: { email: 'ana.other@example.com' } });
+  assert.equal((await session(env, `__Secure-ntf_sid=${sid(third)}`)).email, 'ana.new@example.com');
 });
 
 test('first sign-in never binds a removed row or a row already bound to another account', async () => {
@@ -262,6 +268,8 @@ test('every page has a CSP with no inline script, and no third-party script', as
     const csp = r.headers.get('Content-Security-Policy');
     assert.match(csp, /script-src 'self'/, path);
     assert.doesNotMatch(csp, /unsafe-inline/, path);
+    // Sign-out may redirect back to any anantf.com page after the form POST; nothing else.
+    assert.match(csp, /form-action 'self' https:\/\/anantf\.com https:\/\/\*\.anantf\.com;/, path);
     const html = await r.text();
     assert.doesNotMatch(html, /<script(?![^>]*src="\/app\.js")/, `${path}: inline script`);
     assert.doesNotMatch(html, /src="https?:/, `${path}: outside script`);
@@ -280,7 +288,9 @@ test('test door: refused without the secret, bot sessions with it', async () => 
   assert.equal((await door({}, { bot: 'resident' })).status, 401);
   assert.equal((await door({ Authorization: 'Bearer wrong' }, { bot: 'resident' })).status, 401);
   const auth = { Authorization: `Bearer ${env.TEST_DOOR_SECRET}` };
-  assert.equal((await door(auth, { bot: 'emperor' })).status, 400);
+  for (const bot of ['emperor', 'constructor', '__proto__', 'toString', 42, null]) {
+    assert.equal((await door(auth, { bot })).status, 400, String(bot));
+  }
   for (const [bot, level, admin] of [['none', 'none', false], ['resident', 'resident', false], ['senior', 'senior', false],
     ['consultant', 'consultant', false], ['admin', 'consultant', true]]) {
     const r = await door(auth, { bot });
@@ -297,6 +307,11 @@ test('test door: refused without the secret, bot sessions with it', async () => 
   // No secret configured: the door does not exist.
   env = testEnv({ TEST_DOOR_SECRET: undefined });
   assert.equal((await door({ Authorization: 'Bearer ' }, { bot: 'resident' })).status, 404);
+});
+
+test('a missing REDIRECT_URI gives an error page, not a crash', async () => {
+  env = testEnv({ REDIRECT_URI: undefined });
+  assert.equal((await handle(req('/'), env)).status, 500);
 });
 
 test('unknown routes and methods', async () => {

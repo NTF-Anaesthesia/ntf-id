@@ -81,6 +81,7 @@ export async function verifyIdToken(jwt, { clientId, nonce, now = Date.now() }) 
   } catch {
     return { error: 'token shape' };
   }
+  if (!header || typeof header !== 'object' || !claims || typeof claims !== 'object') return { error: 'token shape' };
   if (header.alg !== 'RS256' || typeof header.kid !== 'string') return { error: 'token alg' };
   const key = await googleKey(header.kid);
   if (!key) return { error: 'token key unknown' };

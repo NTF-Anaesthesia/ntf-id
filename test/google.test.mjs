@@ -68,7 +68,8 @@ test('unverified email is refused', async () => {
 
 test('garbage is refused', async () => {
   stubGoogle([key]);
-  for (const bad of ['', 'a.b', 'a.b.c', null, '!!.??.**']) {
+  const nul = Buffer.from('null').toString('base64url');
+  for (const bad of ['', 'a.b', 'a.b.c', null, '!!.??.**', `${nul}.${nul}.x`]) {
     const r = await verifyIdToken(bad, { clientId: CLIENT_ID, nonce: 'n-1' });
     assert.ok(r.error, `expected refusal for ${bad}`);
   }

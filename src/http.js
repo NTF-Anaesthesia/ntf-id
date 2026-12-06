@@ -5,7 +5,7 @@ export const FLOW_COOKIE = '__Host-ntf_flow';
 export const FLOW_TTL_S = 600;
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-  "form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'";
+  "form-action 'self' https://anantf.com https://*.anantf.com; frame-ancestors 'none'; base-uri 'none'";
 
 export function parseCookies(header) {
   const out = {};

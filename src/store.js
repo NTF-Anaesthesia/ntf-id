@@ -46,6 +46,15 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
       await db.prepare('UPDATE members SET name = ? WHERE id = ?').bind(name, row.id).run();
       row = { ...row, name };
     }
+    if (email !== row.email) {
+      // The person changed their address at Google: follow it, unless another live row holds it.
+      const taken = await db.prepare('SELECT 1 FROM members WHERE email = ? AND removed IS NULL').bind(email).first();
+      if (!taken) {
+        await db.prepare('UPDATE members SET email = ? WHERE id = ?').bind(email, row.id).run();
+        await audit(db, { actor: row.id, action: 'email-change', target: row.id, now });
+        row = { ...row, email };
+      }
+    }
     return { member: row };
   }
   const byEmail = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(email).first();
@@ -58,15 +67,20 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
     await audit(db, { actor: byEmail.id, action: 'bind', target: byEmail.id, now });
     return { member: { ...byEmail, sub, name: name || byEmail.name } };
   }
+  let created;
   try {
-    const created = await db.prepare(
+    created = await db.prepare(
       "INSERT INTO members (sub, email, name, level, admin, created) VALUES (?, ?, ?, 'none', 0, ?) RETURNING *",
     ).bind(sub, email, name, now).first();
-    await audit(db, { actor: created.id, action: 'join-unlisted', target: created.id, now });
-    return { member: created };
-  } catch {
-    return { error: 'sign-in raced, try again' };
+  } catch (e) {
+    // Only a lost race (another sign-in made the row first) is retried by the person; anything else is a real error.
+    const now2 = await db.prepare('SELECT 1 FROM members WHERE (sub = ? OR email = ?) AND removed IS NULL')
+      .bind(sub, email).first();
+    if (now2) return { error: 'sign-in raced, try again' };
+    throw e;
   }
+  await audit(db, { actor: created.id, action: 'join-unlisted', target: created.id, now });
+  return { member: created };
 }
 
 // Makes a session and returns the cookie value (only its hash is stored).
@@ -135,12 +149,19 @@ export const BOTS = {
 };
 
 export async function botMember(db, kind, now = Date.now()) {
+  if (!Object.hasOwn(BOTS, kind)) return null;
   const bot = BOTS[kind];
-  if (!bot) return null;
   const sub = `bot:${kind}`;
-  const found = await db.prepare('SELECT * FROM members WHERE sub = ? AND removed IS NULL').bind(sub).first();
+  const find = () => db.prepare('SELECT * FROM members WHERE sub = ? AND removed IS NULL').bind(sub).first();
+  const found = await find();
   if (found) return found;
-  return db.prepare(
-    'INSERT INTO members (sub, email, name, level, admin, bot, created) VALUES (?, ?, ?, ?, ?, 1, ?) RETURNING *',
-  ).bind(sub, `bot-${kind}@example.com`, `Test bot (${kind})`, bot.level, bot.admin, now).first();
+  try {
+    return await db.prepare(
+      'INSERT INTO members (sub, email, name, level, admin, bot, created) VALUES (?, ?, ?, ?, ?, 1, ?) RETURNING *',
+    ).bind(sub, `bot-${kind}@example.com`, `Test bot (${kind})`, bot.level, bot.admin, now).first();
+  } catch (e) {
+    const raced = await find();
+    if (raced) return raced;
+    throw e;
+  }
 }

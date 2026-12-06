@@ -22,4 +22,5 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   renewal is over 30 days old (the cookie is re-sent by `/`, `/me`, or a caller using `sessionAndCookie`). `seen` is
   written at most once a day. A removed member's sessions stop working at once (the lookup skips removed rows).
 - A person nobody has added gets a member row with level `none` on first sign-in, so an invite later just raises the
-  level of that row. Removed rows are kept (for the log); a removed person who signs in again gets a fresh `none` row.
+  level of that row. A member found by `sub` whose Google address changed gets the new address, unless another live row
+  holds it. Removed rows are kept (for the log); a removed person who signs in again gets a fresh `none` row.

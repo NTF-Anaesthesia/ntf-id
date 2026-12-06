@@ -30,7 +30,7 @@ a PR or an issue (neutral pointers like "ask the owner" are fine).
 ## Checks before merging
 
 - `node tools/check.mjs`: syntax check of `src/` and `tools/`, then the unit tests (`node --test test/*.test.mjs`,
-  Node 22 or newer; D1 is stood in for by `node:sqlite` with the real migrations).
+  Node 22.13 or newer; D1 is stood in for by `node:sqlite` with the real migrations).
 - A change to the session lookup, sign-in or routes: also `node tools/live-check.mjs` against the deployed Worker
   (see `NOTES.md`).
 - A new file in `migrations/`: apply it with `npx wrangler@4 d1 migrations apply ntf-id --remote` **before** merging
