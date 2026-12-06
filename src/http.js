@@ -1,0 +1,111 @@
+// Small HTTP helpers: cookies, same-origin check, safe return addresses, pages.
+
+export const SESSION_COOKIE = '__Secure-ntf_sid';
+export const FLOW_COOKIE = '__Host-ntf_flow';
+export const FLOW_TTL_S = 600;
+
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+  "form-action 'self' https://anantf.com https://*.anantf.com; frame-ancestors 'none'; base-uri 'none'";
+
+export function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) {
+      const k = part.slice(0, i).trim();
+      if (!(k in out)) out[k] = part.slice(i + 1).trim();
+    }
+  }
+  return out;
+}
+
+export function cookieHeaderOf(input) {
+  if (!input) return '';
+  if (typeof input === 'string') return input;
+  if (input.headers && typeof input.headers.get === 'function') return input.headers.get('Cookie') || '';
+  return '';
+}
+
+export function sessionCookie(token, domain, maxAgeS) {
+  return `${SESSION_COOKIE}=${token}; Domain=${domain}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}`;
+}
+
+export function clearSessionCookie(domain) {
+  return `${SESSION_COOKIE}=; Domain=${domain}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+export function flowCookie(value) {
+  return `${FLOW_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${FLOW_TTL_S}`;
+}
+
+export const CLEAR_FLOW = `${FLOW_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
+
+// A changing request must come from a page on this same origin. Browsers send Sec-Fetch-Site;
+// where one does not, the Origin header must match exactly. Neither present: refused.
+export function sameOrigin(request, selfOrigin) {
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (site) return site === 'same-origin';
+  return request.headers.get('Origin') === selfOrigin;
+}
+
+// Only https addresses on the root domain or one of its subdomains, default port, no user info.
+export function safeReturn(value, rootDomain) {
+  if (typeof value !== 'string' || !value) return null;
+  let u;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+  const host = u.hostname;
+  if (host !== rootDomain && !host.endsWith(`.${rootDomain}`)) return null;
+  return u.href;
+}
+
+export function inAppBrowser(ua) {
+  return /WhatsApp|Telegram|FBAN|FBAV|Instagram|Line\/|MicroMessenger|; wv\)/i.test(ua || '');
+}
+
+export function esc(s) {
+  return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+}
+
+const BASE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+export function page(title, body, { status = 200, cookies = [] } = {}) {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body><main><h1>${esc(title)}</h1>${body}</main></body></html>`;
+  const h = new Headers({ ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP });
+  for (const c of cookies) h.append('Set-Cookie', c);
+  return new Response(html, { status, headers: h });
+}
+
+export function redirect(location, { status = 302, cookies = [] } = {}) {
+  const h = new Headers({ ...BASE_HEADERS, Location: location });
+  for (const c of cookies) h.append('Set-Cookie', c);
+  return new Response(null, { status, headers: h });
+}
+
+export function json(data, { status = 200, headers = {}, cookies = [] } = {}) {
+  const h = new Headers({ ...BASE_HEADERS, 'Content-Type': 'application/json', ...headers });
+  for (const c of cookies) h.append('Set-Cookie', c);
+  return new Response(JSON.stringify(data), { status, headers: h });
+}
+
+export function asset(text, type) {
+  return new Response(text, {
+    headers: {
+      'Content-Type': `${type}; charset=utf-8`,
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}

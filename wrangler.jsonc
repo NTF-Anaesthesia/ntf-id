@@ -1,5 +1,5 @@
 {
-  // S1 sign-in test Worker (throwaway; the next step replaces it).
+  // ntf-id: the shared anantf.com sign-in. Other Workers reach session() through a service binding (README.md).
   "name": "ntf-id",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
@@ -7,9 +7,20 @@
   "preview_urls": false,
   "routes": [{ "pattern": "id.anantf.com", "custom_domain": true }],
   "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ntf-id",
+      "database_id": "aa37a398-56c7-40a9-b75c-120d5d328730",
+      "migrations_dir": "migrations"
+    }
+  ],
   "vars": {
     "GOOGLE_CLIENT_ID": "417977083190-q1sm279h4gb5o1c0i73c48v7f3c40k5a.apps.googleusercontent.com",
-    "REDIRECT_URI": "https://id.anantf.com/callback"
+    "REDIRECT_URI": "https://id.anantf.com/callback",
+    "COOKIE_DOMAIN": "anantf.com",
+    // Origins allowed to read GET /me with the cookie (exact matches, comma-separated).
+    "ME_ORIGINS": "https://anantf.com,https://www.anantf.com,https://guides.anantf.com,https://exams.anantf.com,https://mo.anantf.com,https://journalclub.anantf.com"
   }
-  // Secret (set with `wrangler secret put`, never in a file): GOOGLE_CLIENT_SECRET
+  // Secrets (set with `wrangler secret put`, never in a file): GOOGLE_CLIENT_SECRET, TEST_DOOR_SECRET
 }
