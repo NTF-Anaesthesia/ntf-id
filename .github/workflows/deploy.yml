@@ -25,7 +25,10 @@ jobs:
       - name: Secrets present?
         id: gate
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          if [ ! -f wrangler.jsonc ] && [ ! -f wrangler.toml ]; then
+            echo "::notice::No wrangler.jsonc yet; skipping the deploy."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::notice::No Cloudflare secrets in this repo yet (set as organisation secrets); skipping the deploy."
             echo "go=false" >> "$GITHUB_OUTPUT"
           else
