@@ -1,18 +1,26 @@
-# <app>
+# ntf-id
 
 Instructions for every AI assistant working here (Claude Code reads this through `CLAUDE.md`).
-<One or two lines: what the app is, who it is for, where it is live, how it is deployed.>
+Shared sign-in service for the anantf.com apps, planned at https://id.anantf.com. It sends a person to Google and
+back (server redirect flow), keeps members, levels and sessions in a D1 database and sets one session cookie for
+anantf.com and its subdomains; other apps' Workers ask it who is signed in over a service binding. Deployed by GitHub
+Actions (`deploy.yml`) as the Worker `ntf-id`.
 
 ## Public here, private elsewhere
 
 Anything merged here is public. Keep only code, docs, general rules and **made-up** sample data. Never commit
 secrets, tokens, personal data, real names or patient details. Private notes belong in this repo's private pair
-(`<app>-private`, in the same organisation) and the shared notes repo; never copy anything from there into this repo,
+(`guides-private`, in the same organisation; it holds the notes for both `ntf-id` and `guides`) and the shared notes repo; never copy anything from there into this repo,
 a PR or an issue (neutral pointers like "ask the owner" are fine).
 
 ## Rules that bite
 
-- All patients are synthetic; this is teaching software, never clinical advice.
+- No real member data anywhere in this repo: tests and samples use made-up people at `example.com`.
+- Secrets (the Google client secret, the test-door secret, service-account keys) are Worker secrets, never in a file.
+- No third-party script on any page this Worker serves; a Content-Security-Policy with no inline script on every page.
+- Every changing request is a POST checked for a same-origin request; the session cookie is set only by the server.
+- Every host under anantf.com receives the session cookie, so every such host is trusted code: no new host goes up
+  without both maintainers knowing.
 - Read `NOTES.md` and `STATUS.md` before changing the app.
 - Relative paths inside the app; links to other NTF pages are absolute, e.g. https://anantf.com/.
 - Installable web apps cancel the browser's automatic install prompt: add
@@ -21,13 +29,13 @@ a PR or an issue (neutral pointers like "ask the owner" are fine).
 
 ## Checks before merging
 
-List the repo's check commands here (for example `node tools/check.mjs`) and keep `.github/workflows/checks.yml` in step.
+None yet: the first build step adds `tools/check.mjs` (run by `.github/workflows/checks.yml`) and lists its commands here.
 
 ## Working with the maintainers
 
 - Instructions mostly come from a phone. Work through a request to the end; ask only when a decision is genuinely
   the maintainers'. When asked to plan, plan and wait.
-- Keep each PR small and finished on its own. Start PR titles with the app: "<App>: …".
+- Keep each PR small and finished on its own. Start PR titles with the app: "ntf-id: …".
 - Merge your own PRs once the checks pass, then report with the PR link and call `unsubscribe_pr_activity`.
 - Push once per finished step, not after every small commit (limited build minutes).
 - Keep `NOTES.md` (lasting decisions, how to test) and `STATUS.md` (now, waiting, next, dated decisions) up to date.
