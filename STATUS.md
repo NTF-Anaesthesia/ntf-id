@@ -19,5 +19,8 @@
 - 6 Dec 2026: sign-in test Worker (`src/index.js`): desktop Chrome sign-in passed, cookie reached a second subdomain.
 - 6 Dec 2026: real sign-in service replaces the test Worker (D1 `ntf-id`, unit tests, live check with bots).
 
+- 7 Dec 2026: review round 4: one Firebase user per member after an address change (give again, tag-off, Remove);
+  another member's Firebase user is refused (`account-conflict`); People page line for an unfinished app row change.
+
 ## Decisions
 - Dated decisions go here, newest last.

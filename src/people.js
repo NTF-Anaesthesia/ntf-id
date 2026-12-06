@@ -184,7 +184,7 @@ export async function removeMember(db, actor, memberId, now = Date.now(), { befo
   const why = adminTarget(actor, row);
   if (why) return { error: why };
   if (before) {
-    const { results: held } = await db.prepare('SELECT tag, row_keys FROM grants WHERE member = ?').bind(row.id).all();
+    const { results: held } = await db.prepare('SELECT tag, row_keys, fb_uid FROM grants WHERE member = ?').bind(row.id).all();
     const stop = await before(memberShape(row, held), held.map((t) => t.tag));
     if (stop && stop.error) return stop;
   }
@@ -216,12 +216,12 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { b
   if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
     return { error: 'Only an admin can take Baby MO faculty from an admin.' };
   }
-  const grant = await db.prepare('SELECT row_keys FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).first();
+  const grant = await db.prepare('SELECT row_keys, fb_uid FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).first();
   // What the app row needs from now on (see migrations/0003): with no word from the bridge, the row is checked again
   // at the member's next token call.
   let rows = { pending: true, key: null };
   if (before) {
-    const stop = await before(memberShape(row, grant ? [{ tag, row_keys: grant.row_keys }] : []), !!grant);
+    const stop = await before(memberShape(row, grant ? [{ tag, row_keys: grant.row_keys, fb_uid: grant.fb_uid }] : []), !!grant);
     if (stop && stop.error) return stop;
     if (stop && stop.rows && stop.rows[tag]) rows = stop.rows[tag];
   }
@@ -249,11 +249,15 @@ export function addKey(keys, key) {
   return list.length ? list.join(',') : null;
 }
 
-// What the Firebase bridge needs to know about the member whose tags changed. grants: [{ tag, row_keys }].
+// What the Firebase bridge needs to know about the member whose tags changed. grants: [{ tag, row_keys, fb_uid }].
 function memberShape(row, grants = []) {
   const rowKeys = {};
-  for (const g of grants) rowKeys[g.tag] = String(g.row_keys || '').split(',').filter(Boolean);
-  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1, signedIn: !!row.sub, rowKeys };
+  const fbUids = {};
+  for (const g of grants) {
+    rowKeys[g.tag] = String(g.row_keys || '').split(',').filter(Boolean);
+    if (g.fb_uid) fbUids[g.tag] = g.fb_uid;
+  }
+  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1, signedIn: !!row.sub, rowKeys, fbUids };
 }
 
 // Finds a live member by email (for giving a tag by email).
@@ -296,10 +300,17 @@ export const EVERYONE_CAP = 2000;
 
 // Everyone live (admins' list), test bots left out; highest level first, then by name or email.
 // The array carries `total`: the full count, which is more than its length when the list is capped.
+// Whether the member's last app row change did not finish: a firebase-row-failed audit row (not a refusal, which
+// changes nothing on purpose) with no later firebase-row for the same app. Shown to admins so someone presses again.
+const ROW_UNFINISHED = `EXISTS (SELECT 1 FROM audit f WHERE f.target = m.id AND f.action = 'firebase-row-failed'
+    AND f.detail NOT LIKE '%: app-admin%' AND f.detail NOT LIKE '%: account-conflict'
+    AND NOT EXISTS (SELECT 1 FROM audit s WHERE s.target = m.id AND s.action = 'firebase-row' AND s.id > f.id
+      AND substr(s.detail, 1, instr(s.detail, ' ')) = substr(f.detail, 1, instr(f.detail, ' ')))) AS row_unfinished`;
+
 export async function everyone(db, viewer) {
   const scope = listScope(viewer);
   const { results } = await db.prepare(
-    `SELECT ${LIST_COLS} FROM members m WHERE m.removed IS NULL AND ${scope}
+    `SELECT ${LIST_COLS}, ${ROW_UNFINISHED} FROM members m WHERE m.removed IS NULL AND ${scope}
      ORDER BY CASE m.level WHEN 'consultant' THEN 0 WHEN 'senior' THEN 1 WHEN 'resident' THEN 2 ELSE 3 END,
        lower(COALESCE(NULLIF(m.name, ''), m.email)) LIMIT ${EVERYONE_CAP}`,
   ).all();

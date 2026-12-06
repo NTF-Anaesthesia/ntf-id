@@ -23,6 +23,7 @@ main>p,main>form{padding:0 var(--app-s1)}
 .id-note{margin:0 0 var(--app-s4);padding:var(--app-s3) var(--app-s4);border-radius:var(--app-r-md)}
 .id-note--ok{background:var(--app-ok-bg);color:var(--app-ok)}
 .id-note--bad{background:var(--app-bad-bg);color:var(--app-bad)}
+.id-warn{color:var(--app-bad)}
 .id-inline{display:inline;margin:0}
 .id-row{gap:var(--app-s3)}
 .id-row .id-inline{flex:none}

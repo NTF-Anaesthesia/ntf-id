@@ -98,7 +98,7 @@ function babymoSection(list, actor, canInvite) {
   // beside an anantf admin for someone who is not one (it would be refused).
   const rowEnd = (m) => {
     if (m.id === actor.id) return '<span class="app-small app-muted">You</span>';
-    if (m.admin && !actor.admin) return '<span class="app-small app-muted">Admin</span>';
+    if (m.admin && !actor.admin) return '<span class="app-small app-muted">anantf admin</span>';
     return form('tag-off', { id: m.id, tag: 'babymo-faculty' }, 'Remove');
   };
   const rows = list.map((m) => `<li class="app-row id-row"><span class="app-row-body"><span class="app-row-title">${who(m)}</span></span>
@@ -139,6 +139,7 @@ function everyoneSection(actor, list) {
   const rows = list.map((m) => `<li class="id-member"><details><summary class="app-row id-row"><span class="app-row-body">
       <span class="app-row-title">${who(m)}</span>
       <span class="app-row-sub">${badges(m)}${m.inviter ? ` · added by ${esc(m.inviter)}` : ''}${m.sub ? '' : ' · not signed in yet'}</span>
+      ${m.row_unfinished ? '<span class="app-row-sub id-warn">An app row change (Remove or a tag) did not finish: press the same button again.</span>' : ''}
     </span></summary><div class="id-controls">${memberControls(actor, m)}</div></details></li>`).join('');
   return `<section class="app-section"><h2 class="app-section-header">Everyone (${count})</h2>
     <ul class="app-list">${rows}</ul>
@@ -247,6 +248,7 @@ export async function peoplePost(request, env, cfg, actor) {
 const REFUSED = {
   'app-admin-jc': 'They are a Journal club admin. Make them a plain member inside Journal club first, then try again here.',
   'app-admin': 'They are a Baby MO admin: only an anantf admin can take Baby MO faculty from them.',
+  'account-conflict': 'Nothing changed: the Journal club account for that Google address is already used by another member. Ask the owner to check it by hand.',
 };
 
 async function auditRow(env, actor, member, app, on, bad, what) {
