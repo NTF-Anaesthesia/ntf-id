@@ -6,12 +6,18 @@
 // whose JSON key is a Worker secret. Nothing here needs firebase-admin: the OAuth grant, the custom token and the
 // REST calls are signed with WebCrypto.
 
+import { addKey } from './people.js';
+
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const IDTK = 'https://identitytoolkit.googleapis.com/v1';
 const FIRESTORE = 'https://firestore.googleapis.com/v1';
 export const CUSTOM_TOKEN_AUD = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
 const SCOPES = 'https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore';
 export const TOKEN_TTL_S = 3600;
+// Every call to Google stops waiting after this long. A write that timed out may still have been made; every write
+// here is safe to repeat (create-if-absent, delete), so the page says "try again".
+export const CALL_TIMEOUT_MS = 8000;
+const timed = () => ({ signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
 
 // App name -> the ntf-id tag that opens it, the Worker secret holding its key, and how its member row is keyed.
 export const APPS = {
@@ -81,6 +87,7 @@ async function accessToken(sa, now = Date.now()) {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+    ...timed(),
   });
   if (!res.ok) throw new Error(`google token ${res.status}`);
   const data = await res.json();
@@ -93,6 +100,7 @@ async function call(sa, url, { method = 'GET', body, okStatus = [] } = {}) {
     method,
     headers: { Authorization: `Bearer ${await accessToken(sa)}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    ...timed(),
   });
   if (okStatus.includes(res.status)) return { status: res.status, data: null };
   if (!res.ok) throw new Error(`${method} ${new URL(url).pathname.split('/').slice(0, 6).join('/')} ${res.status}`);
@@ -170,12 +178,30 @@ export async function firebaseToken(env, who, app, now = Date.now()) {
   const sa = serviceAccount(env, app);
   if (!sa) return { error: 'not-configured' };
   const uid = await uidFor(sa, who.email, who.name);
-  // A tag given before the member's first sign-in could not make their Journal club row (no proven email then):
-  // it is made here, on their first visit. createDoc never overwrites, so this is a no-op for everyone else.
-  // Here nobody else is acting, so a Baby MO row made at this point is always 'editor' (never 'admin').
-  if (syncOn(env, app)) await writeRow(sa, a, { ...who, signedIn: true }, uid, now, { asAdmin: false });
+  // The row is written here only when the grant still waits for it (migrations/0003): a tag given before the
+  // member's first sign-in (no proven email then), by hand, or while sync was off, or an address that changed since.
+  // Once written it is not written again, so a removal made inside the app stays removed (the tag stays the source
+  // of truth: taking it on the People page ends access for good). createDoc never overwrites, and nobody else is
+  // acting here, so a Baby MO row made at this point is always 'editor' (never 'admin').
+  if (syncOn(env, app) && env.DB && await rowPending(env.DB, who.id, a.tag)) {
+    await writeRow(sa, a, { ...who, signedIn: true }, uid, now, { asAdmin: false });
+    await env.DB.prepare('UPDATE grants SET row_pending = 0, row_keys = ? WHERE member = ? AND tag = ?')
+      .bind(a.rowBy === 'email' ? addKey(await rowKeys(env.DB, who.id, a.tag), String(who.email).toLowerCase()) : null,
+        who.id, a.tag).run();
+  }
   return { token: await customToken(sa, uid, now), uid, email: who.email, expiresIn: TOKEN_TTL_S };
 }
+
+async function rowPending(db, member, tag) {
+  const g = await db.prepare('SELECT row_pending FROM grants WHERE member = ? AND tag = ?').bind(member, tag).first();
+  return !!g && g.row_pending === 1;
+}
+
+async function rowKeys(db, member, tag) {
+  const g = await db.prepare('SELECT row_keys FROM grants WHERE member = ? AND tag = ?').bind(member, tag).first();
+  return g ? g.row_keys : null;
+}
+
 
 // Baby MO 'admin' only when an ntf-id admin gives the tag to another ntf-id admin; anyone else gets 'editor'.
 async function writeRow(sa, a, member, uid, now, { asAdmin = false } = {}) {
@@ -193,8 +219,10 @@ export function syncOn(env, app) {
 }
 
 // Brings one app's member row in line with a tag that was just given (on) or taken away (off).
-// member: { email, name, admin }; actorAdmin: whether the person making the change is an ntf-id admin.
-// Returns { done } | { skipped: reason }; throws when Firebase answers with an error.
+// member: { email, name, admin, signedIn, rowKeys }; actorAdmin: whether the person making the change is an ntf-id
+// admin. Returns { done, pending, key } | { skipped: reason }; throws when Firebase answers with an error.
+// pending: the row should be checked again at the member's next token call (their address may still change);
+// key: the Baby MO row address written now.
 export async function syncTag(env, app, member, on, { actorAdmin = false, now = Date.now() } = {}) {
   const a = APPS[app];
   if (!a) return { skipped: 'unknown-app' };
@@ -203,26 +231,39 @@ export async function syncTag(env, app, member, on, { actorAdmin = false, now = 
   if (!sa) return { skipped: 'not-configured' };
   const email = String(member.email).toLowerCase();
   if (a.rowBy === 'email') {
-    // Baby MO: members/<lower-case email> = { role: admin | editor, name }.
-    const path = `members/${email}`;
-    if (on) return { done: (await writeRow(sa, a, member, null, now, { asAdmin: !!(actorAdmin && member.admin) })) ? 'created' : 'kept' };
-    const row = await getDoc(sa, path);
-    if (!row) return { done: 'none' };
+    // Baby MO: members/<lower-case email> = { role: admin | editor, name }. Written at once, even before the
+    // first sign-in (faculty see it today); an address that then changes (another Gmail form) gets its row at the
+    // first token call, and the earlier address is kept in row_keys so taking the tag removes both.
+    if (on) {
+      const made = await writeRow(sa, a, member, null, now, { asAdmin: !!(actorAdmin && member.admin) });
+      return { done: made ? 'created' : 'kept', pending: !member.signedIn, key: email };
+    }
+    const keys = [...new Set([email, ...((member.rowKeys && member.rowKeys[a.tag]) || [])].map((e) => e.toLowerCase()))];
+    const found = [];
+    for (const k of keys) {
+      const row = await getDoc(sa, `members/${k}`);
+      if (row) found.push([k, row]);
+    }
+    if (!found.length) return { done: 'none' };
     // Only an ntf-id admin may take away a Baby MO admin's row (in the app, editors cannot remove members).
-    if (row.role === 'admin' && !actorAdmin) return { skipped: 'app-admin' };
-    await deleteDoc(sa, path);
-    return { done: 'deleted' };
+    if (found.some(([, r]) => r.role === 'admin') && !actorAdmin) return { skipped: 'app-admin' };
+    for (const [k] of found) await deleteDoc(sa, `members/${k}`);
+    return { done: `deleted (${found.map(([, r]) => r.role || 'no role').join(', ')})` };
   }
   // Journal club: members/<uid> = { email, name, role, inviteId, joinedAt }, keyed by the Firebase user.
   if (on) {
     // A Firebase user is made only for an email Google has proven; otherwise the row waits for their first visit.
     const uid = await uidFor(sa, email, member.name, { create: !!member.signedIn });
     if (!uid) return { skipped: 'not-signed-in' };
-    return { done: (await writeRow(sa, a, member, uid, now)) ? 'created' : 'kept', uid };
+    return { done: (await writeRow(sa, a, member, uid, now)) ? 'created' : 'kept', uid, pending: false };
   }
   const uid = await lookupUid(sa, email);
   if (!uid) return { done: 'none' };
-  if (!(await getDoc(sa, `members/${uid}`))) return { done: 'none', uid };
+  const row = await getDoc(sa, `members/${uid}`);
+  if (!row) return { done: 'none', uid };
+  // A Journal club admin's row is never deleted from here: only the app can make them a plain member again, and a
+  // row given back later would be a plain member's (the admin role would be lost).
+  if (row.role === 'admin') return { skipped: 'app-admin-jc' };
   await deleteDoc(sa, `members/${uid}`);
-  return { done: 'deleted', uid };
+  return { done: `deleted (${row.role || 'no role'})`, uid };
 }

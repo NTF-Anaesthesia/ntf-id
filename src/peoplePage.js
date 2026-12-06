@@ -3,8 +3,8 @@
 
 import { esc, page, redirect } from './http.js';
 import {
-  canGiveTag, everyone, invite, inviteLevels, memberByEmail, myInvites, removeMember, setAdmin, setLevel, setTag,
-  undoInvite, withTag,
+  BOT_ONLY, canGiveTag, everyone, invite, inviteLevels, isTestAddress, memberByEmail, myInvites, removeMember, setAdmin,
+  setLevel, setTag, TAG_OFF_WHO, undoInvite, withTag,
 } from './people.js';
 import { audit, LEVELS } from './store.js';
 import { APP_OF_TAG, syncTag } from './firebase.js';
@@ -81,7 +81,8 @@ function invitesSection(list) {
       <span class="app-row-sub">${esc(LEVEL_LABEL[m.level])} · ${m.used ? 'signed in' : 'waiting for their first sign-in'}${m.tags.length ? ' · holds a tag' : ''}</span></span>
       ${m.used || m.tags.length ? '' : form('undo', { id: m.id }, 'Undo')}</li>`).join('');
   return `<section class="app-section"><h2 class="app-section-header">My invites</h2><ul class="app-list">${rows}</ul>
-    <p class="app-section-footer">You can undo an invite until they first sign in. After that, ask an admin.</p></section>`;
+    <p class="app-section-footer">You can undo an invite until they first sign in. After that, ask an admin. An invite
+    that holds a tag cannot be undone: take the tag off first (${TAG_OFF_WHO}).</p></section>`;
 }
 
 function babymoSection(list, actor, canInvite) {
@@ -168,6 +169,7 @@ export async function peoplePost(request, env, cfg, actor) {
   const action = get('do');
   let out;
   let ok;
+  try {
   switch (action) {
     case 'invite': {
       out = await invite(env.DB, actor, { email: get('email'), level: get('level') });
@@ -188,6 +190,8 @@ export async function peoplePost(request, env, cfg, actor) {
       const tag = get('tag');
       let id = get('id');
       if (action === 'tag-on-email') {
+        // A test bot gets the same answer for every real address, member or not.
+        if (actor.bot && !isTestAddress(get('email').trim())) { out = { error: BOT_ONLY }; break; }
         const m = await memberByEmail(env.DB, get('email'));
         if (!m) {
           const canAdd = actor.admin || actor.rank >= 1;
@@ -206,6 +210,14 @@ export async function peoplePost(request, env, cfg, actor) {
     }
     default: out = { error: 'Unknown action.' };
   }
+  } catch (e) {
+    // The database failed part-way (the Firebase step, if any, has already run; repeating it is safe).
+    console.error('people', action, String((e && e.message) || e));
+    return peoplePage(env, cfg, actor, {
+      error: 'This could not be saved just now. Some of it may be done already: press the same button again in a minute.',
+      status: 503,
+    }).catch(() => page('People', '<p>The sign-in database cannot be reached just now. Please press the same button again in a minute.</p>', { status: 503 }));
+  }
   if (out.error) {
     const typed = action === 'invite' ? { email: get('email').slice(0, 254), level: get('level') } : {};
     return peoplePage(env, cfg, actor, { error: out.error, status: 400, typed });
@@ -215,8 +227,11 @@ export async function peoplePost(request, env, cfg, actor) {
 
 // Firebase apps: give or take each app's member row to match a tag change, before the change is written here, so a
 // failure leaves both sides as they were and the same button can simply be pressed again. Every outcome is audited.
+// On success returns { rows: { <tag>: { pending, key } } } for setTag to keep with the grant (migrations/0003).
 async function firebaseRows(env, actor, member, changes) {
   const failed = [];
+  const done = [];
+  const rows = {};
   for (const [tag, on] of changes) {
     const app = APP_OF_TAG[tag];
     if (!app) continue;
@@ -226,7 +241,9 @@ async function firebaseRows(env, actor, member, changes) {
     } catch (e) {
       res = { error: String((e && e.message) || e).slice(0, 200) };
     }
-    const bad = res.error || res.skipped === 'app-admin';
+    const bad = res.error || res.skipped === 'app-admin' || res.skipped === 'app-admin-jc';
+    if (res.done && res.done !== 'none' && res.done !== 'kept') done.push(`${TAG_LABEL[tag].replace(' faculty', '')} row was ${on ? 'added' : 'removed'}`);
+    rows[tag] = { pending: !(res.done && res.pending === false), key: res.key || null };
     if (res.done || bad || res.skipped === 'not-signed-in') {
       try {
         await audit(env.DB, {
@@ -237,10 +254,16 @@ async function firebaseRows(env, actor, member, changes) {
         console.error('audit', String((e && e.message) || e));
       }
     }
+    if (res.skipped === 'app-admin-jc') {
+      return { error: 'They are a Journal club admin. Make them a plain member inside Journal club first, then try again here.'
+        + (done.length ? ` (The ${done.join(' and the ')} already.)` : '') };
+    }
     if (bad) failed.push(res.skipped === 'app-admin' ? `${TAG_LABEL[tag]} (an app admin: only an admin can do this)` : TAG_LABEL[tag]);
   }
-  if (!failed.length) return null;
-  return { error: `Nothing changed: the ${failed.join(' and ')} app could not be updated just now. Try again in a minute.` };
+  if (!failed.length) return { rows };
+  const what = `the ${failed.join(' and ')} app could not be updated just now`;
+  if (!done.length) return { error: `Nothing changed: ${what}. Try again in a minute.` };
+  return { error: `The ${done.join(' and the ')}, but ${what}, so nothing else changed here. Press the same button again in a minute.` };
 }
 
 // GET /people: the ?added= card is shown only to the member who made that invite.

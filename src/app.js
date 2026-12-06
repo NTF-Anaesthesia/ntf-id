@@ -59,15 +59,31 @@ const ROUTES = {
 };
 export const ROUTE_LIST = Object.keys(ROUTES);
 
+// HEAD is answered as GET with no body: same checks, same status and headers.
 export async function handle(request, env) {
+  const res = await answer(request, env);
+  if (request.method !== 'HEAD') return res;
+  return new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+async function answer(request, env) {
   const url = new URL(request.url);
   const route = ROUTES[url.pathname];
   if (!route) {
     return page('Not found', '<p>Not found.</p><p><a href="https://anantf.com/">anantf.com</a> · <a href="/">Sign-in page</a></p>',
       { status: 404 });
   }
-  const fn = route[request.method];
-  if (!fn) return page('Not allowed', '<p>Not allowed.</p>', { status: 405 });
+  const fn = route[request.method === 'HEAD' ? 'GET' : request.method];
+  if (!fn) {
+    const allow = Object.keys(route).flatMap((m) => (m === 'GET' ? ['GET', 'HEAD'] : [m])).join(', ');
+    const res = page('Not allowed', '<p>Not allowed.</p>', { status: 405 });
+    res.headers.set('Allow', allow);
+    return res;
+  }
+  return run(fn, request, env, url);
+}
+
+async function run(fn, request, env, url) {
   let cfg;
   try {
     cfg = config(env);
@@ -184,23 +200,48 @@ async function callback(request, env, url, cfg) {
   if (checked.error) return stopped(cfg, 'google', ret, checked.error);
   const { sub, email, name } = checked.claims;
 
-  const found = await memberForSignIn(env.DB, { sub, email, name });
-  if (found.error) return stopped(cfg, Object.hasOwn(STOPPED, found.error) ? found.error : 'raced', ret);
-  const old = cookies[SESSION_COOKIE];
-  if (old) await deleteSession(env.DB, old);
-  const token = await createSession(env.DB, found.member.id);
-  await audit(env.DB, { actor: found.member.id, action: 'signin', target: found.member.id });
+  let token;
+  try {
+    const found = await memberForSignIn(env.DB, { sub, email, name });
+    if (found.error) return stopped(cfg, Object.hasOwn(STOPPED, found.error) ? found.error : 'raced', ret);
+    const old = cookies[SESSION_COOKIE];
+    if (old) await deleteSession(env.DB, old);
+    token = await createSession(env.DB, found.member.id);
+    await audit(env.DB, { actor: found.member.id, action: 'signin', target: found.member.id });
+  } catch (e) {
+    // The database is down or failed mid-way: back to the sign-in page with Try again, never a bare error page.
+    return stopped(cfg, 'raced', ret, (e && e.message) || e);
+  }
   return redirect(ret, { cookies: [CLEAR_FLOW, sessionCookie(token, cfg.domain, SESSION_TTL_MS / 1000)] });
 }
 
+// The way back from a switch: a "Use another Google account" link sends people here with a return address that is
+// this service's own /signin, so the page words it as one step: sign out, then Google's account chooser.
+function isSwitch(ret, cfg) {
+  try {
+    const u = new URL(ret);
+    return u.origin === cfg.self && u.pathname === '/signin';
+  } catch {
+    return false;
+  }
+}
+
+const FIREBASE_APPS_NOTE = `<p class="small">Baby MO and Journal club: if you are in them through anantf.com, they sign you
+    out too, the next time you open them. If you signed in there with the app's own Google button (or an MO login),
+    use Sign out inside the app.</p>`;
+
 function signoutPage(request, env, url, cfg) {
   const ret = safeReturn(url.searchParams.get('return') || '', cfg.domain) || cfg.home;
-  return page('Sign out', `<p>This signs you out of the anantf.com members' pages (guides, SAQ marker, People) on this
-    device.</p>
-    <p class="small">Baby MO and Journal club keep their own sign-in on this device: use Sign out inside each of them too.</p>
+  const sw = isSwitch(ret, cfg);
+  const lead = sw
+    ? `<p>To use another Google account, this signs you out of anantf.com first, then opens the Google account chooser
+    so you can pick the other account.</p>`
+    : `<p>This signs you out of the anantf.com members' pages (guides, SAQ marker, People) on this device.</p>`;
+  return page(sw ? 'Use another Google account' : 'Sign out', `${lead}
+    ${FIREBASE_APPS_NOTE}
     <form method="post" action="/signout">
     <input type="hidden" name="return" value="${esc(ret)}">
-    <button type="submit" class="app-btn app-btn--primary">Sign out of anantf.com</button></form>
+    <button type="submit" class="app-btn app-btn--primary">${sw ? 'Sign out and choose an account' : 'Sign out of anantf.com'}</button></form>
     <p><a class="id-tap" href="${esc(ret)}">Cancel</a></p>`);
 }
 
@@ -215,14 +256,20 @@ async function signout(request, env, url, cfg) {
     all = !!form && form.get('all') === '1';
   }
   const token = parseCookies(request.headers.get('Cookie'))[SESSION_COOKIE];
-  const member = await deleteSession(env.DB, token);
-  if (member) {
-    let detail = null;
-    if (all) {
-      const res = await env.DB.prepare('DELETE FROM sessions WHERE member = ?').bind(member).run();
-      detail = `everywhere; sessions ${1 + (res.meta ? res.meta.changes : 0)}`;
+  // The cookie on this device is cleared even when the database cannot be reached (the server-side session then
+  // runs out on its own, and nothing on this device carries it any more).
+  try {
+    const member = await deleteSession(env.DB, token);
+    if (member) {
+      let detail = null;
+      if (all) {
+        const res = await env.DB.prepare('DELETE FROM sessions WHERE member = ?').bind(member).run();
+        detail = `everywhere; sessions ${1 + (res.meta ? res.meta.changes : 0)}`;
+      }
+      await audit(env.DB, { actor: member, action: 'signout', target: member, detail });
     }
-    await audit(env.DB, { actor: member, action: 'signout', target: member, detail });
+  } catch (e) {
+    console.error('ntf-id signout db', String((e && e.message) || e));
   }
   return redirect(ret || `${cfg.home}?out=${all ? 'all' : '1'}`, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
 }

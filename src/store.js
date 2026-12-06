@@ -74,6 +74,8 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
       const taken = await db.prepare('SELECT 1 FROM members WHERE email = ? AND removed IS NULL').bind(email).first();
       if (!taken) {
         await db.prepare('UPDATE members SET email = ? WHERE id = ?').bind(email, row.id).run();
+        // Their app rows hang on the address: check them again at the next token call (migrations/0003).
+        await db.prepare('UPDATE grants SET row_pending = 1 WHERE member = ?').bind(row.id).run();
         await audit(db, { actor: row.id, action: 'email-change', target: row.id, now });
         row = { ...row, email };
       }
@@ -91,6 +93,7 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
       'UPDATE members SET sub = ?, name = COALESCE(?, name), email = ? WHERE id = ? AND sub IS NULL AND removed IS NULL',
     ).bind(sub, name, email, byEmail.id).run();
     if (!res.meta || res.meta.changes !== 1) return { error: 'raced' };
+    if (byEmail.email !== email) await db.prepare('UPDATE grants SET row_pending = 1 WHERE member = ?').bind(byEmail.id).run();
     await audit(db, { actor: byEmail.id, action: 'bind', target: byEmail.id, detail: byEmail.email !== email ? 'gmail form' : null, now });
     return { member: { ...byEmail, sub, email, name: name || byEmail.name } };
   }

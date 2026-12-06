@@ -17,8 +17,10 @@ const rankOf = (level) => LEVELS.indexOf(level);
 // Test-door bots act only on made-up test addresses (bots and example.com invites), never on a real person, so a
 // leaked door secret cannot change, tag or plant real members. People cannot change bots either.
 const TEST_DOMAIN = '@example.com';
-const isTestAddress = (email) => String(email || '').toLowerCase().endsWith(TEST_DOMAIN);
-const BOT_ONLY = 'Test members can act only on test addresses.';
+export const isTestAddress = (email) => String(email || '').toLowerCase().endsWith(TEST_DOMAIN);
+export const BOT_ONLY = 'Test members can act only on test addresses.';
+// Who can take each tag off, in the words the page uses.
+export const TAG_OFF_WHO = 'Journal club: an admin; Baby MO faculty: any faculty member';
 function botRule(actor, row) {
   if (actor && actor.bot) return isTestAddress(row.email) ? null : BOT_ONLY;
   return row.bot ? 'Test members cannot be changed here.' : null;
@@ -111,7 +113,7 @@ export async function undoInvite(db, actor, memberId, now = Date.now()) {
   if (botWhy) return { error: botWhy };
   // Tags (and any app row that hangs on them) are taken off first, on purpose, by whoever may.
   if (await holdsTag(db, row.id)) {
-    return { error: 'That colleague holds a tag (Journal club or Baby MO faculty); ask an admin to take it off first.' };
+    return { error: `That colleague holds a tag, so the invite cannot be undone: the tag comes off first (${TAG_OFF_WHO}).` };
   }
   if (await inviteUsed(db, row)) return { error: 'That colleague has already signed in; ask an admin.' };
   if (await changedByAdmin(db, row)) return { error: 'An admin has changed that member since; ask an admin.' };
@@ -182,8 +184,8 @@ export async function removeMember(db, actor, memberId, now = Date.now(), { befo
   const why = adminTarget(actor, row);
   if (why) return { error: why };
   if (before) {
-    const { results: held } = await db.prepare('SELECT tag FROM grants WHERE member = ?').bind(row.id).all();
-    const stop = await before(memberShape(row), held.map((t) => t.tag));
+    const { results: held } = await db.prepare('SELECT tag, row_keys FROM grants WHERE member = ?').bind(row.id).all();
+    const stop = await before(memberShape(row, held), held.map((t) => t.tag));
     if (stop && stop.error) return stop;
   }
   const res = await db.prepare(
@@ -210,18 +212,29 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { b
   if (!row) return { error: 'No such member.' };
   const botWhy = botRule(actor, row);
   if (botWhy) return { error: botWhy };
+  if (!on && row.id === actor.id) return { error: 'You cannot take your own tag; ask another faculty member or an admin.' };
   if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
     return { error: 'Only an admin can take Baby MO faculty from an admin.' };
   }
+  const grant = await db.prepare('SELECT row_keys FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).first();
+  // What the app row needs from now on (see migrations/0003): with no word from the bridge, the row is checked again
+  // at the member's next token call.
+  let rows = { pending: true, key: null };
   if (before) {
-    const held = !!(await db.prepare('SELECT 1 AS x FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).first());
-    const stop = await before(memberShape(row), held);
+    const stop = await before(memberShape(row, grant ? [{ tag, row_keys: grant.row_keys }] : []), !!grant);
     if (stop && stop.error) return stop;
+    if (stop && stop.rows && stop.rows[tag]) rows = stop.rows[tag];
   }
   if (on) {
-    const res = await db.prepare('INSERT OR IGNORE INTO grants (member, tag, by, at) VALUES (?, ?, ?, ?)')
-      .bind(row.id, tag, actor.id, now).run();
+    const keys = addKey(grant && grant.row_keys, rows.key);
+    const res = await db.prepare(
+      'INSERT OR IGNORE INTO grants (member, tag, by, at, row_pending, row_keys) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(row.id, tag, actor.id, now, rows.pending ? 1 : 0, keys).run();
     if (res.meta.changes) await audit(db, { actor: actor.id, action: 'tag-add', target: row.id, detail: tag, now });
+    else {
+      await db.prepare('UPDATE grants SET row_pending = ?, row_keys = ? WHERE member = ? AND tag = ?')
+        .bind(rows.pending ? 1 : 0, keys, row.id, tag).run();
+    }
   } else {
     const res = await db.prepare('DELETE FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).run();
     if (res.meta.changes) await audit(db, { actor: actor.id, action: 'tag-remove', target: row.id, detail: tag, now });
@@ -229,9 +242,18 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { b
   return { ok: true };
 }
 
-// What the Firebase bridge needs to know about the member whose tags changed.
-function memberShape(row) {
-  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1, signedIn: !!row.sub };
+// Adds one address to a grant's comma-separated row_keys (Baby MO row addresses ntf-id wrote).
+export function addKey(keys, key) {
+  const list = String(keys || '').split(',').filter(Boolean);
+  if (key && !list.includes(key)) list.push(key);
+  return list.length ? list.join(',') : null;
+}
+
+// What the Firebase bridge needs to know about the member whose tags changed. grants: [{ tag, row_keys }].
+function memberShape(row, grants = []) {
+  const rowKeys = {};
+  for (const g of grants) rowKeys[g.tag] = String(g.row_keys || '').split(',').filter(Boolean);
+  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1, signedIn: !!row.sub, rowKeys };
 }
 
 // Finds a live member by email (for giving a tag by email).

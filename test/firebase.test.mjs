@@ -303,3 +303,124 @@ test('Baby MO admin row only when an ntf-id admin gives the tag to an ntf-id adm
   await firebaseToken(env, await bea.who(), 'babymo');
   assert.deepEqual(row(g, 'mo-test', 'members/bea@example.com'), { role: 'editor', name: 'Bea' });
 });
+
+// --- Sign-in review, round 2 (7 Dec 2026) -----------------------------------------------------------
+
+test('a row removed inside the app is not written back at the person\'s next token call', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident', { name: 'Jo Lim' });
+  assert.equal((await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' })).status, 303);
+  assert.equal((await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' })).status, 303);
+  const uid = g.users['jc-test'][0].localId;
+  assert.ok(row(g, 'jc-test', `members/${uid}`));
+  assert.ok(row(g, 'mo-test', 'members/jo@example.com'));
+  // an app admin removes Jo inside each app
+  delete g.docs['jc-test'][`members/${uid}`];
+  delete g.docs['mo-test']['members/jo@example.com'];
+  const who = await jo.who();
+  assert.ok((await firebaseToken(env, who, 'journalclub')).token);
+  assert.ok((await firebaseToken(env, who, 'babymo')).token);
+  assert.equal(row(g, 'jc-test', `members/${uid}`), null, 'Journal club removal stays');
+  assert.equal(row(g, 'mo-test', 'members/jo@example.com'), null, 'Baby MO removal stays');
+});
+
+test('a tag given by hand (SQL) or while sync was off gets its row at the next token call, once', async () => {
+  const bea = await member('bea@example.com', 'consultant', { tags: ['babymo-faculty'], name: 'Bea' });
+  await firebaseToken(env, await bea.who(), 'babymo');
+  assert.deepEqual(row(g, 'mo-test', 'members/bea@example.com'), { role: 'editor', name: 'Bea' });
+  assert.equal(raw("SELECT row_pending p FROM grants WHERE member = ?", bea.id).p, 0);
+  delete g.docs['mo-test']['members/bea@example.com'];
+  await firebaseToken(env, await bea.who(), 'babymo');
+  assert.equal(row(g, 'mo-test', 'members/bea@example.com'), null);
+});
+
+test('Baby MO tag on an invite typed in another Gmail form: the row follows the address Google proves; taking the tag removes both', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  db.raw.prepare("INSERT INTO members (email, level, invited_by, invited_at, created) VALUES ('jane.doe@gmail.com', 'resident', ?, 5, 5)").run(adm.id);
+  const jid = raw("SELECT id FROM members WHERE email = 'jane.doe@gmail.com'").id;
+  assert.equal((await post(adm.cookie, { do: 'tag-on', id: String(jid), tag: 'babymo-faculty' })).status, 303);
+  assert.ok(row(g, 'mo-test', 'members/jane.doe@gmail.com'), 'written at once, so faculty see it today');
+  const { memberForSignIn } = await import('../src/store.js');
+  const found = await memberForSignIn(db, { sub: 'g-jane', email: 'janedoe@gmail.com', name: 'Jane' });
+  assert.equal(found.member.id, jid);
+  const cookie = `__Secure-ntf_sid=${await createSession(db, jid)}`;
+  await firebaseToken(env, await session(env, cookie), 'babymo');
+  assert.equal(row(g, 'mo-test', 'members/janedoe@gmail.com').role, 'editor');
+  assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(jid), tag: 'babymo-faculty' })).status, 303);
+  assert.equal(row(g, 'mo-test', 'members/janedoe@gmail.com'), null);
+  assert.equal(row(g, 'mo-test', 'members/jane.doe@gmail.com'), null, 'the typed-form row goes too');
+});
+
+test('Journal club admin row: taking the tag or removing the member is refused until they are a plain member in the app', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const cy = await member('cy@example.com', 'consultant', { tags: ['journalclub'] });
+  g.users['jc-test'] = [{ localId: 'u-cy', email: 'cy@example.com' }];
+  g.docs['jc-test'] = { 'members/u-cy': { role: { stringValue: 'admin' }, email: { stringValue: 'cy@example.com' } } };
+  let res = await post(adm.cookie, { do: 'tag-off', id: String(cy.id), tag: 'journalclub' });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /Journal club admin/);
+  res = await post(adm.cookie, { do: 'remove', id: String(cy.id) });
+  assert.equal(res.status, 400);
+  assert.ok(row(g, 'jc-test', 'members/u-cy'), 'admin row kept');
+  assert.equal(raw('SELECT count(*) n FROM grants WHERE member = ?', cy.id).n, 1);
+  g.docs['jc-test']['members/u-cy'].role = { stringValue: 'member' };
+  assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(cy.id), tag: 'journalclub' })).status, 303);
+  assert.match(raw("SELECT detail FROM audit WHERE action = 'firebase-row' ORDER BY id DESC LIMIT 1").detail, /deleted \(member\)/);
+});
+
+test('nobody takes a tag from themselves, even with a hand-made POST', async () => {
+  const fay = await member('fay@example.com', 'consultant', { tags: ['babymo-faculty'] });
+  const adm = await member('ada@example.com', 'consultant', { admin: true, tags: ['journalclub'] });
+  for (const [m, tag] of [[fay, 'babymo-faculty'], [adm, 'journalclub']]) {
+    const res = await post(m.cookie, { do: 'tag-off', id: String(m.id), tag });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /your own/);
+  }
+  assert.equal(raw('SELECT count(*) n FROM grants').n, 2);
+});
+
+test('one app fails while removing a member with both tags: the page says what was already done', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident');
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(typeof input === 'string' ? input : input.url);
+    if (u.includes('/projects/jc-test/')) return new Response('down', { status: 503 });
+    return real(input, init);
+  };
+  const res = await post(adm.cookie, { do: 'remove', id: String(jo.id) });
+  assert.equal(res.status, 400);
+  const html = await res.text();
+  assert.match(html, /Baby MO row was removed/);
+  assert.match(html, /Journal club app could not be updated/);
+  assert.doesNotMatch(html, /Nothing changed/);
+  globalThis.fetch = real;
+});
+
+test('every Google call carries a time limit', async () => {
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => { seen.push(init.signal instanceof AbortSignal); return real(input, init); };
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident');
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' });
+  globalThis.fetch = real;
+  assert.ok(seen.length >= 3);
+  assert.ok(seen.every(Boolean));
+});
+
+test('a member whose Google address changes gets their Baby MO row under the new address at the next token call', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident', { name: 'Jo' });
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
+  assert.equal(raw('SELECT row_pending p FROM grants WHERE member = ?', jo.id).p, 0);
+  const { memberForSignIn } = await import('../src/store.js');
+  await memberForSignIn(db, { sub: 'sub-jo@example.com', email: 'jo.new@example.com', name: 'Jo' });
+  await firebaseToken(env, await jo.who(), 'babymo');
+  assert.equal(row(g, 'mo-test', 'members/jo.new@example.com').role, 'editor');
+  assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'babymo-faculty' })).status, 303);
+  assert.equal(row(g, 'mo-test', 'members/jo.new@example.com'), null);
+  assert.equal(row(g, 'mo-test', 'members/jo@example.com'), null);
+});
