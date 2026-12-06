@@ -103,7 +103,14 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
     `fb_uid` user). A user that another live member's grant for the same tag already holds is never handed out,
     written or deleted for someone else: the token answers `account-conflict` (audited) and the People page says
     "Nothing changed ... ask the owner" (an address given up by one colleague and later issued to another).
-    Grants with an empty `fb_uid` (no token since 7 Dec 2026) are not covered by that check.
+    Grants with an empty `fb_uid` (no token since 7 Dec 2026) are not covered by that check. The stored user lives
+    in the grant row, so it is re-used only while the grant exists (a token call, or a tag given again while still
+    held): after a real tag-off or a Remove the grant and its `fb_uid` are gone, and a tag given again to a member
+    whose address changed finds no user by the new address and makes a second, empty one (their first user and data
+    stay in the app). Keeping the user per member and tag in a table tag-off does not delete is a later change.
+    A refused token (`account-conflict`) shows only in the audit table, not on the People page.
+    The "did not finish" line also shows after a check pass that failed (nothing changed then); it clears with the
+    next successful press for that app.
   - Admins see "An app row change (Remove or a tag) did not finish" beside a person whose last `firebase-row-failed`
     audit row for an app (refusals left out) has no later `firebase-row` for that app.
   - Order: a removal (tag-off, Remove) first checks every app (reads only): an app admin's row is refused and an app
