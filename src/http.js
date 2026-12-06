@@ -66,9 +66,26 @@ export function safeReturn(value, rootDomain) {
   return u.href;
 }
 
-export function inAppBrowser(ua) {
-  return /WhatsApp|Telegram|FBAN|FBAV|Instagram|Line\/|MicroMessenger|; wv\)/i.test(ua || '');
+// Google refuses its sign-in inside an app's built-in web view (error disallowed_useragent), so those get the
+// "Open in your browser" page first. Two kinds of match:
+// - 'named': the app says who it is (WhatsApp, Telegram, Facebook and Messenger, Instagram, Line, WeChat, LinkedIn,
+//   Outlook's older web view, Teams on iPhone or iPad) or it is an Android web view ("; wv)").
+//   WAiOS/ is WhatsApp's iPhone in-app browser, MetaIAB Facebook's newer one; both also keep Safari/ in the string.
+// - 'guess': an iPhone, iPad or iPod string with AppleWebKit but no Safari/ token. Safari, every other browser on iOS
+//   (Chrome, Firefox, Edge, Brave, DuckDuckGo, Opera, the Google app), SFSafariViewController and
+//   ASWebAuthenticationSession all send Safari/; a bare WKWebView inside an app does not. It is a guess, so the page
+//   offers "Continue here anyway" up front. iPadOS in desktop mode says Macintosh and is never matched.
+const NAMED_IN_APP = /WhatsApp|WAiOS\/|Telegram|FBAN|FBAV|MetaIAB|Instagram|Line\/|MicroMessenger|LinkedInApp|Outlook-iOS|; wv\)/i;
+const IOS_DEVICE = /\((?:iPhone|iPad|iPod)[;)]/;
+export function inAppKind(ua) {
+  const s = String(ua || '');
+  if (NAMED_IN_APP.test(s)) return 'named';
+  if (!IOS_DEVICE.test(s)) return null;
+  if (/\bTeams\//.test(s)) return 'named';
+  if (/AppleWebKit\//.test(s) && !/Safari\//.test(s)) return 'guess';
+  return null;
 }
+
 
 export function esc(s) {
   return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);

@@ -122,3 +122,14 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
     `accounts:signInWithCustomToken` with the app's public web API key, read the bot's own member document with the
     ID token (404 = rules let it in, 403 = refused); then delete the bot's Firebase user, the grant and the Worker.
 
+- In-app browsers (`inAppKind` in `src/http.js`): Google refuses its sign-in inside an app's built-in web view
+  (`disallowed_useragent`), so `/signin` shows "Open in your browser" first. Named apps by their own token (WhatsApp
+  `WAiOS/` on iPhone, Facebook `FBAN`/`MetaIAB`, Instagram, Line, WeChat, Telegram, `LinkedInApp`, old `Outlook-iOS`,
+  `Teams/` on iPhone or iPad, Android `; wv)`), plus a guess: an iPhone, iPad or iPod string with AppleWebKit and no
+  `Safari/` (a bare WKWebView; Safari, the other iOS browsers, the Google app, SFSafariViewController and home-screen
+  web apps all send `Safari/`). A guess shows "Continue here anyway" first, so a wrong one costs one tap. The table of
+  published user-agent strings and their sources is in `test/routed5.test.mjs`. Telegram and Snapchat on iPhone send a
+  Safari-like string with no name and are not caught.
+- "Copy link" uses the clipboard only where it exists and agrees; otherwise it selects the address in its read-only
+  box and says "Press and hold to copy". The button is hidden until the script runs; with script blocked the box is
+  still there to select by hand.

@@ -320,6 +320,27 @@ export async function everyone(db, viewer) {
   return list;
 }
 
+// Signed in, not yet added (admins' list, above Everyone): live level-none people who signed in themselves and
+// were never invited (no invited_at), not admins and never test bots, newest sign-in first. The same scope as
+// everyone(), so a viewer sees here only rows Everyone already shows them. Carries `total` like everyone().
+export const WAITING_CAP = 200;
+const WAITING_WHERE = `m.removed IS NULL AND m.level = 'none' AND m.invited_at IS NULL AND m.sub IS NOT NULL
+  AND m.admin = 0 AND m.bot = 0`;
+
+export async function waiting(db, viewer) {
+  const scope = listScope(viewer);
+  const { results } = await db.prepare(
+    `SELECT ${LIST_COLS}, ${ROW_UNFINISHED},
+       COALESCE((SELECT max(a.at) FROM audit a WHERE a.target = m.id AND a.action = 'signin'), m.created) AS last_signin
+     FROM members m WHERE ${WAITING_WHERE} AND ${scope}
+     ORDER BY last_signin DESC, m.id DESC LIMIT ${WAITING_CAP}`,
+  ).all();
+  const list = results.map(listShape);
+  list.total = list.length < WAITING_CAP ? list.length
+    : (await db.prepare(`SELECT count(*) AS n FROM members m WHERE ${WAITING_WHERE} AND ${scope}`).first()).n;
+  return list;
+}
+
 export async function withTag(db, tag, viewer) {
   const { results } = await db.prepare(
     `SELECT ${LIST_COLS} FROM members m JOIN grants g ON g.member = m.id AND g.tag = ?

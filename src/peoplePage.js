@@ -4,7 +4,7 @@
 import { esc, page, redirect } from './http.js';
 import {
   BOT_ONLY, canGiveTag, everyone, invite, inviteLevels, isTestAddress, memberByEmail, myInvites, removeMember, setAdmin,
-  setLevel, setTag, TAG_OFF_WHO, undoInvite, withTag,
+  setLevel, setTag, TAG_OFF_WHO, undoInvite, waiting, withTag,
 } from './people.js';
 import { audit, LEVELS } from './store.js';
 import { APP_OF_TAG, syncTag } from './firebase.js';
@@ -134,15 +134,29 @@ function memberControls(actor, m) {
       ${form('remove', { id: m.id }, `Remove ${esc(m.name || m.email)}`, 'app-btn app-btn--danger app-btn--small')}</details>`;
 }
 
-function everyoneSection(actor, list) {
-  const count = list.total > list.length ? `showing ${list.length} of ${list.total}` : String(list.length);
-  const rows = list.map((m) => `<li class="id-member"><details><summary class="app-row id-row"><span class="app-row-body">
+// One person in an admin list: tap to open their level, admin, tag and remove controls.
+function memberRow(actor, m) {
+  return `<li class="id-member"><details><summary class="app-row id-row"><span class="app-row-body">
       <span class="app-row-title">${who(m)}</span>
       <span class="app-row-sub">${badges(m)}${m.inviter ? ` · added by ${esc(m.inviter)}` : ''}${m.sub ? '' : ' · not signed in yet'}</span>
       ${m.row_unfinished ? '<span class="app-row-sub id-warn">An app row change (Remove or a tag) did not finish: press the same button again.</span>' : ''}
-    </span></summary><div class="id-controls">${memberControls(actor, m)}</div></details></li>`).join('');
-  return `<section class="app-section"><h2 class="app-section-header">Everyone (${count})</h2>
-    <ul class="app-list">${rows}</ul>
+    </span></summary><div class="id-controls">${memberControls(actor, m)}</div></details></li>`;
+}
+
+const countOf = (list) => (list.total > list.length ? `showing ${list.length} of ${list.total}` : String(list.length));
+
+// Colleagues who signed in before anyone added them: the admins' to-do list. Not shown when there is no one.
+function waitingSection(actor, list) {
+  if (!list.length) return '';
+  return `<section class="app-section"><h2 class="app-section-header">Signed in, not yet added (${countOf(list)})</h2>
+    <ul class="app-list">${list.map((m) => memberRow(actor, m)).join('')}</ul>
+    <p class="app-section-footer">Newest sign-in first. They see only the open pages until someone gives them a level.
+    They are in Everyone too.</p></section>`;
+}
+
+function everyoneSection(actor, list) {
+  return `<section class="app-section"><h2 class="app-section-header">Everyone (${countOf(list)})</h2>
+    <ul class="app-list">${list.map((m) => memberRow(actor, m)).join('')}</ul>
     <p class="app-section-footer">Admins only. Tap a person to change their level, admin or tags, or to remove them.</p></section>`;
 }
 
@@ -170,7 +184,10 @@ export async function peoplePage(env, cfg, actor, { notice = '', error = '', add
     body += invitesSection(await myInvites(env.DB, actor));
   }
   if (faculty) body += babymoSection(await withTag(env.DB, 'babymo-faculty', actor), actor, member);
-  if (actor.admin) body += everyoneSection(actor, await everyone(env.DB, actor));
+  if (actor.admin) {
+    body += waitingSection(actor, await waiting(env.DB, actor));
+    body += everyoneSection(actor, await everyone(env.DB, actor));
+  }
   body += `<p class="app-small id-foot"><a href="/">Sign-in page</a> <a href="${GUIDES}">Guides</a> <a href="https://anantf.com/privacy">Privacy</a></p>`;
   return page('People', body, { cookies, status, wide: !!actor.admin });
 }
