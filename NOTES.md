@@ -98,7 +98,14 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   - The Firebase user for a token: the one with the member's address; else the one this grant's token was last made
     for (`grants.fb_uid`, migration 0004), if it still exists; else a new one. So a member whose Google address
     changes (a Workspace rename, a Gmail form) keeps their app user, data and role instead of getting a second,
-    empty user (and being signed out by the apps' follow check).
+    empty user (and being signed out by the apps' follow check). The same order is used when a tag is given again
+    and when it is taken (tag-off and Remove check and delete the row of the user found by address and of the
+    `fb_uid` user). A user that another live member's grant for the same tag already holds is never handed out,
+    written or deleted for someone else: the token answers `account-conflict` (audited) and the People page says
+    "Nothing changed ... ask the owner" (an address given up by one colleague and later issued to another).
+    Grants with an empty `fb_uid` (no token since 7 Dec 2026) are not covered by that check.
+  - Admins see "An app row change (Remove or a tag) did not finish" beside a person whose last `firebase-row-failed`
+    audit row for an app (refusals left out) has no later `firebase-row` for that app.
   - Order: a removal (tag-off, Remove) first checks every app (reads only): an app admin's row is refused and an app
     that cannot be reached stops it, before any row is deleted anywhere. Then the Firebase write runs, after the
     permission check; if it fails, nothing changes in ntf-id either

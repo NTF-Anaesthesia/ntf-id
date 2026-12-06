@@ -90,7 +90,7 @@ test('Baby MO faculty list: no Remove beside an anantf admin for a viewer who is
   const section = html.slice(html.indexOf('Baby MO faculty ('));
   const adaRow = section.slice(section.indexOf('ada@example.com'), section.indexOf('</li>', section.indexOf('ada@example.com')));
   assert.doesNotMatch(adaRow, /Remove/);
-  assert.match(adaRow, />Admin</);
+  assert.match(adaRow, />anantf admin</);
   const boRow = section.slice(section.indexOf('bo@example.com'), section.indexOf('</li>', section.indexOf('bo@example.com')));
   assert.match(boRow, /Remove/);
   html = await (await handle(req('/people', { cookie: adm.cookie }), env)).text();

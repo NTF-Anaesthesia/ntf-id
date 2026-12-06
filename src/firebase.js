@@ -7,6 +7,7 @@
 // REST calls are signed with WebCrypto.
 
 import { addKey } from './people.js';
+import { audit } from './store.js';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const IDTK = 'https://identitytoolkit.googleapis.com/v1';
@@ -134,10 +135,27 @@ export async function userExists(sa, uid) {
   return !!(data && data.users && data.users.length);
 }
 
-export async function uidFor(sa, email, name, { create = true } = {}) {
+// The member's Firebase user: the one with this email; else the one this grant's token was made for before (fbUid:
+// the person's Google address changed since, so keep their user, their app data and role, rather than make a second,
+// empty one); else, when create is set, a new one.
+export async function uidFor(sa, email, name, { create = true, fbUid = null } = {}) {
   const uid = await lookupUid(sa, email);
-  if (uid || !create) return uid;
+  if (uid) return uid;
+  if (fbUid && await userExists(sa, fbUid)) return fbUid;
+  if (!create) return null;
   return createUser(sa, email, name);
+}
+
+// Whether another live member's grant for this tag already holds this Firebase user (grants.fb_uid). Then the user
+// belongs to someone else (for example a Google address given up by one colleague and later issued to another), so
+// nothing is handed out or written for it: an admin sorts it out by hand.
+export async function heldByOther(env, tag, uid, memberId) {
+  if (!env.DB || !uid) return false;
+  const hit = await env.DB.prepare(
+    `SELECT 1 AS x FROM grants g JOIN members m ON m.id = g.member
+     WHERE g.tag = ? AND g.fb_uid = ? AND g.member != ? AND m.removed IS NULL LIMIT 1`,
+  ).bind(tag, uid, memberId ?? -1).first();
+  return !!hit;
 }
 
 // --- Firestore rows ------------------------------------------------------------------------------
@@ -187,11 +205,13 @@ export async function firebaseToken(env, who, app, now = Date.now()) {
   if (!sa) return { error: 'not-configured' };
   const g = env.DB ? await env.DB.prepare('SELECT row_pending, row_keys, fb_uid FROM grants WHERE member = ? AND tag = ?')
     .bind(who.id, a.tag).first() : null;
-  // The Firebase user with this email; else the one this grant's token was made for before (the person's Google
-  // address changed since: keep their user, their app data and role, rather than make a second, empty one); else new.
-  let uid = await lookupUid(sa, who.email);
-  if (!uid && g && g.fb_uid && await userExists(sa, g.fb_uid)) uid = g.fb_uid;
-  if (!uid) uid = await createUser(sa, who.email, who.name);
+  const uid = await uidFor(sa, who.email, who.name, { fbUid: g && g.fb_uid });
+  // Another member's user: refuse rather than guess which person is meant (the app shows its "unavailable" line and
+  // its own Google button; the audit row tells an admin).
+  if (await heldByOther(env, a.tag, uid, who.id)) {
+    await audit(env.DB, { actor: who.id, action: 'account-conflict', target: who.id, detail: `${app} token refused`, now });
+    return { error: 'account-conflict' };
+  }
   if (g && g.fb_uid !== uid) {
     await env.DB.prepare('UPDATE grants SET fb_uid = ? WHERE member = ? AND tag = ?').bind(uid, who.id, a.tag).run();
   }
@@ -270,20 +290,36 @@ export async function syncTag(env, app, member, on, { actorAdmin = false, now = 
     return { done: `deleted (${found.map(([, r]) => r.role || 'no role').join(', ')})` };
   }
   // Journal club: members/<uid> = { email, name, role, inviteId, joinedAt }, keyed by the Firebase user.
+  const fbUid = (member.fbUids && member.fbUids[a.tag]) || null;
   if (on) {
     // A Firebase user is made only for an email Google has proven; otherwise the row waits for their first visit.
-    const uid = await uidFor(sa, email, member.name, { create: !!member.signedIn });
+    const uid = await uidFor(sa, email, member.name, { create: !!member.signedIn, fbUid });
     if (!uid) return { skipped: 'not-signed-in' };
+    if (await heldByOther(env, a.tag, uid, member.id)) return { skipped: 'account-conflict' };
     return { done: (await writeRow(sa, a, member, uid, now)) ? 'created' : 'kept', uid, pending: false };
   }
-  const uid = await lookupUid(sa, email);
-  if (!uid) return { done: 'none' };
-  const row = await getDoc(sa, `members/${uid}`);
-  if (!row) return { done: 'none', uid };
+  // Taking the tag: the row of the user found by email and the row of the user the member's tokens were made for
+  // (fb_uid: their address may have changed since). A user another live member holds is never touched.
+  const uids = [];
+  for (const u of [await lookupUid(sa, email), fbUid]) {
+    if (u && !uids.includes(u) && !(await heldByOther(env, a.tag, u, member.id))) uids.push(u);
+  }
+  const found = [];
+  for (const u of uids) {
+    const row = await getDoc(sa, `members/${u}`);
+    if (row) found.push([u, row]);
+  }
+  if (!found.length) return { done: 'none', uid: uids[0] };
   // A Journal club admin's row is never deleted from here: only the app can make them a plain member again, and a
   // row given back later would be a plain member's (the admin role would be lost).
-  if (row.role === 'admin') return { skipped: 'app-admin-jc' };
-  if (check) return { done: 'checked', uid };
-  await deleteDoc(sa, `members/${uid}`);
-  return { done: `deleted (${row.role || 'no role'})`, uid };
+  if (found.some(([, r]) => r.role === 'admin')) return { skipped: 'app-admin-jc' };
+  if (check) return { done: 'checked', uid: found[0][0] };
+  const gone = [];
+  try {
+    for (const [u] of found) { await deleteDoc(sa, `members/${u}`); gone.push(u); }
+  } catch (e) {
+    if (gone.length) e.partial = true;
+    throw e;
+  }
+  return { done: `deleted (${found.map(([, r]) => r.role || 'no role').join(', ')})`, uid: found[0][0] };
 }
