@@ -1,0 +1,15 @@
+{
+  // S1 sign-in test Worker (throwaway; the next step replaces it).
+  "name": "ntf-id",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "id.anantf.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "vars": {
+    "GOOGLE_CLIENT_ID": "417977083190-q1sm279h4gb5o1c0i73c48v7f3c40k5a.apps.googleusercontent.com",
+    "REDIRECT_URI": "https://id.anantf.com/callback"
+  }
+  // Secret (set with `wrangler secret put`, never in a file): GOOGLE_CLIENT_SECRET
+}
