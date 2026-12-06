@@ -50,6 +50,8 @@ test('admins see "Signed in, not yet added (N)" above Everyone: only self sign-i
   await person('bot-none@example.com', 'none', { bot: true, created: 2600 });
   await person('other.admin@example.com', 'none', { admin: true, created: 2700 });
   await person('resident.ho@example.com', 'resident', { created: 2800 });
+  const tagged = await person('tagged.koh@example.com', 'none', { created: 2900 }); // given a tag: already added
+  db.raw.prepare("INSERT INTO grants (member, tag, by, at) VALUES (?, 'journalclub', ?, 1)").run(tagged.id, owner.id);
 
   const html = await (await get('/people', { cookie: owner.cookie })).text();
   const waiting = section(html, 'Signed in, not yet added');
@@ -58,7 +60,7 @@ test('admins see "Signed in, not yet added (N)" above Everyone: only self sign-i
   const order = ['back.again', 'late.ng', 'early.lim'].map((e) => waiting.indexOf(`${e}@example.com`));
   assert.ok(order.every((i) => i > 0), 'all three listed');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'newest sign-in first');
-  for (const left of ['invited.raised', 'never.signed', 'gone.wong', 'bot-none', 'other.admin', 'resident.ho', 'owner']) {
+  for (const left of ['invited.raised', 'never.signed', 'gone.wong', 'bot-none', 'other.admin', 'resident.ho', 'tagged.koh', 'owner']) {
     assert.ok(!waiting.includes(`${left}@example.com`), `${left} left out`);
   }
   assert.ok(html.indexOf('Signed in, not yet added (') < html.indexOf('Everyone ('), 'above Everyone');
@@ -107,7 +109,7 @@ test('the admin test bot sees only test-address people there, never a bot, as in
 
 // --- 2. Shared computers ---------------------------------------------------------------------
 
-const SHARED = 'On a shared computer, tap Sign out when you finish: you stay signed in on this device until you tap Sign out.';
+const SHARED = 'On a shared computer, tap Sign out when you finish: you stay signed in on this device until you tap Sign out. Sign out of Google too if you used your own Google account.';
 
 test('the signed-out sign-in page says what to do on a shared computer, next to the button, with no number of days', async () => {
   const html = await (await get('/')).text();
@@ -227,10 +229,16 @@ const UA = [
   ['Yandex 24 (IS)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 YaBrowser/24.7.7.799.10 SA/3 Mobile/15E148 Safari/604.1'],
   ['Ecosia (DA)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6.1 Mobile/15E148 Safari/604.1 (Ecosia ios@12.5.0.3262)'],
   ['Aloha (DA)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Version/26.6.1 Safari/605.1.15 AlohaBrowser/8.9.0'],
+  // Real browsers with no Safari/ token (AI Appendix 2; UP = ua-parser-js test/data/ua/browser/ecosia.json,
+  // https://github.com/faisalman/ua-parser-js)
+  ['Firefox Focus (AI)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/125 Mobile/15E148 Version/15.0'],
+  ['Ecosia 3, old (UP)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 10_3_3 like Mac OS X) AppleWebKit/603.3.8 (KHTML, like Gecko) Mobile/14G60 (Ecosia ios@3.0.1.533)'],
+  // iPod touch (UM = https://www.useragents.me/); its web view string is Safari's minus Version/ and Safari/
+  ['iPod touch Safari (UM)', null, 'Mozilla/5.0 (iPod touch; CPU iPhone 18_7_12 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1'],
+  ['iPod touch web view (from UM)', 'guess', 'Mozilla/5.0 (iPod touch; CPU iPhone 18_7_12 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'],
   // In-app browsers that send a Safari-like string with no name: not caught by the string (known misses)
   ['Telegram, Safari string (IS)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/22B5045g Safari/604.1'],
   ['Snapchat (IS)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Snapchat/12.72.0.39 (like Safari/8617.2.4.10.8, panda)'],
-  ['TikTok, Safari string (IS)', null, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 musical_ly_41.9.0'],
   // Android and desktop browsers
   ['Android Chrome (DA)', null, 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Mobile Safari/537.36'],
   ['Android Chrome 58 (IS)', null, 'Mozilla/5.0 (Linux; Android 6.0.1; D6653 Build/23.5.A.0.575) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.83 Mobile Safari/537.36'],
@@ -248,6 +256,8 @@ const UA = [
   ['Line (IS)', 'named', 'Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Mobile/14D27 Safari Line/7.3.2'],
   ['WeChat (IS)', 'named', 'Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Mobile/14D27 MicroMessenger/6.5.8 NetType/WIFI Language/zh_CN'],
   ['Outlook for iOS before 4.52 (MS)', 'named', 'Outlook-iOS/725.5057280.prod.iphone (4.45.0)'],
+  ['TikTok, Safari string (IS)', 'named', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 musical_ly_41.9.0'],
+  ['TikTok, trill_ (UP tiktok.json)', 'named', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 trill_43.0.0 BytedanceWebview/d8a21c6'],
   ['Android Facebook web view (IS)', 'named', 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240905.003; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.83 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/488.0.0.62.79;IABMV/1;]'],
   ['Android Instagram web view (IS)', 'named', 'Mozilla/5.0 (Linux; Android 11; Mi A3 Build/RKQ1.200903.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.14 Mobile Safari/537.36 Instagram 355.0.0.37.103 Android (30/11; 320dpi; 720x1411; Xiaomi; Mi A3; laurel_sprout; qcom; pt_BR; 657300861)'],
   // iOS web views with no Safari/ and no name: the guess
@@ -255,7 +265,7 @@ const UA = [
   ['bare WKWebView, iPad (DA)', 'guess', 'Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'],
   ['Outlook for iOS 4.52+, native web view (MS)', 'guess', 'Mozilla/5.0 (iPhone; CPU iPhone OS 13_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'],
   ['X (Twitter) (IS)', 'guess', 'Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.3.12 (KHTML, like Gecko) Mobile/14D27 Twitter for iPhone'],
-  ['TikTok web view (IS)', 'guess', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_33.2.1 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US FalconTag/BDB55B46-0286-4504-847E-C8300CB9F79D'],
+  ['TikTok web view (IS)', 'named', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 BytedanceWebview/d8a21c6 musical_ly_33.2.1 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US FalconTag/BDB55B46-0286-4504-847E-C8300CB9F79D'],
 ];
 
 test('the user-agent table has at least 40 published strings', () => {

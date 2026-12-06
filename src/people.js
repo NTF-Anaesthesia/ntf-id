@@ -321,11 +321,11 @@ export async function everyone(db, viewer) {
 }
 
 // Signed in, not yet added (admins' list, above Everyone): live level-none people who signed in themselves and
-// were never invited (no invited_at), not admins and never test bots, newest sign-in first. The same scope as
+// were never invited (no invited_at) and hold no tag, not admins and never test bots, newest sign-in first. The same scope as
 // everyone(), so a viewer sees here only rows Everyone already shows them. Carries `total` like everyone().
 export const WAITING_CAP = 200;
 const WAITING_WHERE = `m.removed IS NULL AND m.level = 'none' AND m.invited_at IS NULL AND m.sub IS NOT NULL
-  AND m.admin = 0 AND m.bot = 0`;
+  AND m.admin = 0 AND m.bot = 0 AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.member = m.id)`;
 
 export async function waiting(db, viewer) {
   const scope = listScope(viewer);

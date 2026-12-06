@@ -153,7 +153,7 @@ async function home(request, env, url, cfg) {
   } else {
     body = `${notice}<p>One sign-in for the anantf.com members' pages.</p>
       <p><a class="app-btn app-btn--primary" href="${esc(signinHref)}">${why ? 'Try again' : 'Sign in with Google'}</a></p>
-      <p class="small">On a shared computer, tap Sign out when you finish: you stay signed in on this device until you tap Sign out.</p>
+      <p class="small">On a shared computer, tap Sign out when you finish: you stay signed in on this device until you tap Sign out. Sign out of Google too if you used your own Google account.</p>
       ${ret ? `<p><a href="${esc(ret)}">Back to the page you came from</a></p>` : ''}`;
   }
   body += `<p class="small">Signing in keeps your name and Google email so members' pages know you.
