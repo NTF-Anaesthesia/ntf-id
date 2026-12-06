@@ -161,13 +161,14 @@ export async function removeMember(db, actor, memberId, now = Date.now()) {
        AND (admin = 0 OR ${ANOTHER_ADMIN})`,
   ).bind(now, row.id, actor.id).run();
   if (res.meta.changes !== 1) return { error: 'Not removed: only admins can remove, and one admin must remain.' };
+  const { results: held } = await db.prepare('SELECT tag FROM grants WHERE member = ?').bind(row.id).all();
   const ended = await db.prepare('DELETE FROM sessions WHERE member = ?').bind(row.id).run();
   const tags = await db.prepare('DELETE FROM grants WHERE member = ?').bind(row.id).run();
   await audit(db, {
     actor: actor.id, action: 'remove', target: row.id,
     detail: `${row.level}; sessions ${ended.meta.changes}; tags ${tags.meta.changes}`, now,
   });
-  return { ok: true };
+  return { ok: true, member: memberShape(row), tags: held.map((t) => t.tag) };
 }
 
 export async function setTag(db, actor, memberId, tag, on, now = Date.now()) {
@@ -177,6 +178,9 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now()) {
   const row = await liveRow(db, memberId);
   if (!row) return { error: 'No such member.' };
   if (row.bot) return { error: 'Test members cannot be changed here.' };
+  if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
+    return { error: 'Only an admin can take Baby MO faculty from an admin.' };
+  }
   if (on) {
     const res = await db.prepare('INSERT OR IGNORE INTO grants (member, tag, by, at) VALUES (?, ?, ?, ?)')
       .bind(row.id, tag, actor.id, now).run();
@@ -185,7 +189,12 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now()) {
     const res = await db.prepare('DELETE FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).run();
     if (res.meta.changes) await audit(db, { actor: actor.id, action: 'tag-remove', target: row.id, detail: tag, now });
   }
-  return { ok: true };
+  return { ok: true, member: memberShape(row) };
+}
+
+// What the Firebase bridge needs to know about the member whose tags changed.
+function memberShape(row) {
+  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1 };
 }
 
 // Finds a live member by email (for giving a tag by email).

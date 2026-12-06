@@ -6,7 +6,8 @@ import {
   canGiveTag, everyone, invite, inviteLevels, memberByEmail, myInvites, removeMember, setAdmin, setLevel, setTag,
   undoInvite, withTag,
 } from './people.js';
-import { LEVELS } from './store.js';
+import { audit, LEVELS } from './store.js';
+import { APP_OF_TAG, syncTag } from './firebase.js';
 
 export const LEVEL_LABEL = { none: 'Not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
 export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty' };
@@ -183,6 +184,34 @@ export async function peoplePost(request, env, cfg, actor) {
     default: out = { error: 'Unknown action.' };
   }
   if (out.error) return peoplePage(env, cfg, actor, { error: out.error, status: 400 });
+  // Firebase apps: give or take the app's member row to match the tag. Safe to repeat, so pressing the same
+  // button again retries a row that failed.
+  const changes = action === 'remove' ? (out.tags || []).map((t) => [t, false])
+    : ok === 'tag' ? [[get('tag'), action !== 'tag-off']] : [];
+  const failed = [];
+  for (const [tag, on] of changes) {
+    const app = APP_OF_TAG[tag];
+    if (!app || !out.member) continue;
+    let res;
+    try {
+      res = await syncTag(env, app, out.member, on, { actorAdmin: !!actor.admin });
+    } catch (e) {
+      res = { error: String(e && e.message || e).slice(0, 200) };
+    }
+    if (res.done || res.error || res.skipped === 'app-admin') {
+      await audit(env.DB, {
+        actor: actor.id, action: res.done ? 'firebase-row' : 'firebase-row-failed', target: out.member.id,
+        detail: `${app} ${on ? 'on' : 'off'}: ${res.done || res.error || res.skipped}`,
+      });
+    }
+    if (res.error || res.skipped === 'app-admin') failed.push(TAG_LABEL[tag] || tag);
+  }
+  if (failed.length) {
+    return peoplePage(env, cfg, actor, {
+      error: `Saved here, but the ${failed.join(' and ')} app could not be updated just now (logged for the admins).`,
+      status: 502,
+    });
+  }
   return redirect(`${cfg.self}/people?ok=${ok}`, { status: 303 });
 }
 

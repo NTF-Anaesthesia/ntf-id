@@ -42,6 +42,14 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
 - `env.ID.sessionAndCookie(cookie)` returns `{ who, setCookie }`. `setCookie` is a `Set-Cookie` value when the
   session was just renewed (once it is over 30 days old), else `null`; a Worker that wants long-lived sign-ins
   appends it to its response: `if (setCookie) response.headers.append('Set-Cookie', setCookie)`.
+- `env.ID.firebaseToken(cookie, app)` (Firebase bridge, `src/firebase.js`), `app` = `babymo` or `journalclub`: for
+  a signed-in member holding that app's tag (`babymo-faculty`, `journalclub`) it returns `{ token, uid, email,
+  expiresIn: 3600, setCookie }`, where `token` is a Firebase custom token for the member's existing Firebase user in
+  that app's project (found by lower-case email; made with a verified email if there is none). The page then calls
+  `signInWithCustomToken(auth, token)`; the Firebase ID token carries `email` and `email_verified: true` (checked
+  live on both projects), so rules that key on the email or on `members/<uid>` work unchanged. Otherwise
+  `{ error, setCookie }` with `error` one of `signed-out`, `no-tag`, `unknown-app`, `not-configured`,
+  `firebase-unavailable`. The calling Worker serves this on its own same-origin route and never caches it.
 - These methods exist only over the binding; they cannot be reached from the internet.
 - Sign-out: link to `https://id.anantf.com/signout?return=<page>` (a page with one button; the sign-out itself is a
   same-origin POST that removes the session on the server and clears the cookie).
@@ -67,3 +75,21 @@ design kit's stylesheet and fonts (https://design.anantf.com/v1/).
 
 D1 database `ntf-id` (binding `DB`), schema in `migrations/`: `members`, `grants` (tags), `sessions` (only a
 SHA-256 hash of the cookie value is stored), `audit` (every sign-in, invite, undo, level, admin, tag and removal).
+
+## Firebase member rows
+
+The two Firebase apps keep their own Firestore rules, so ntf-id keeps their member rows true to its tags when the
+app is listed in the `FIREBASE_SYNC` var (comma-separated; empty = off):
+
+- Giving `journalclub` writes `members/<uid>` = `{ email, name, role: 'member', inviteId: 'ntf-id', joinedAt }` in
+  the Journal club project (making the Firebase user first if there is none); giving `babymo-faculty` writes
+  `members/<email>` = `{ role: 'editor' (or 'admin' for an ntf-id admin), name }` in the Baby MO project. An existing
+  row is never overwritten.
+- Taking the tag away, or removing the member, deletes that row (access ends at once; the Firebase user and its data
+  stay). A Baby MO row with role `admin` is deleted only by an ntf-id admin.
+- Each write is in `audit` (`firebase-row`, or `firebase-row-failed` with the reason); a failure is shown on the
+  People page and the tag change itself stays.
+
+Each project has a service account `ntf-id-bridge` with a custom role `ntfIdBridge` (look up and create users,
+read, write and delete documents; nothing else). Its JSON key is the Worker secret `FIREBASE_MO_SA` or
+`FIREBASE_JC_SA`.

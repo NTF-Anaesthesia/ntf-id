@@ -20,7 +20,10 @@
     "REDIRECT_URI": "https://id.anantf.com/callback",
     "COOKIE_DOMAIN": "anantf.com",
     // Origins allowed to read GET /me with the cookie (exact matches, comma-separated).
-    "ME_ORIGINS": "https://anantf.com,https://www.anantf.com,https://guides.anantf.com,https://exams.anantf.com,https://mo.anantf.com,https://journalclub.anantf.com"
+    "ME_ORIGINS": "https://anantf.com,https://www.anantf.com,https://guides.anantf.com,https://exams.anantf.com,https://mo.anantf.com,https://journalclub.anantf.com",
+    // Firebase apps whose member rows follow the ntf-id tags (comma-separated: babymo, journalclub). Empty = off.
+    "FIREBASE_SYNC": ""
   }
-  // Secrets (set with `wrangler secret put`, never in a file): GOOGLE_CLIENT_SECRET, TEST_DOOR_SECRET
+  // Secrets (set with `wrangler secret put`, never in a file): GOOGLE_CLIENT_SECRET, TEST_DOOR_SECRET,
+  // FIREBASE_MO_SA and FIREBASE_JC_SA (service account keys for the Firebase bridge, src/firebase.js)
 }
