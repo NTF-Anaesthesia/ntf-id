@@ -211,9 +211,10 @@ test('Baby MO tag: a faculty member cannot take it from an admin, nor delete a B
   assert.equal(res.status, 400);
   assert.match(await res.text(), /Only an admin can take Baby MO faculty from an admin/);
   res = await post(fac.cookie, { do: 'tag-off', id: String(old.id), tag: 'babymo-faculty' });
-  assert.equal(res.status, 502);
-  assert.match(await res.text(), /Baby MO faculty app could not be updated/);
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /Nothing changed: the Baby MO faculty \(an app admin/);
   assert.equal(row(g, 'mo-test', 'members/olga@example.com').role, 'admin');
+  assert.equal(raw("SELECT count(*) n FROM grants WHERE member = ?", old.id).n, 1, 'tag left as it was');
   assert.equal(raw("SELECT count(*) n FROM audit WHERE action = 'firebase-row-failed' AND detail = 'babymo off: app-admin'").n, 1);
   // an ntf-id admin may
   assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(old.id), tag: 'babymo-faculty' })).status, 303);
@@ -243,14 +244,49 @@ test('sync off (FIREBASE_SYNC empty): tags change here only, nothing is written 
   assert.deepEqual(await syncTag(env, 'babymo', { email: 'jo@example.com' }, true), { skipped: 'sync-off' });
 });
 
-test('Firebase down: the tag is saved, the page says the app was not updated, and the failure is logged', async () => {
-  g.fail = 'firestore';
+test('Firebase down: nothing changes on either side, and the same button can be pressed again', async () => {
   const adm = await member('ada@example.com', 'consultant', { admin: true });
   const jo = await member('jo@example.com', 'resident');
-  const res = await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
-  assert.equal(res.status, 502);
-  assert.equal(raw("SELECT count(*) n FROM grants WHERE member = ?", jo.id).n, 1);
-  assert.equal(raw("SELECT count(*) n FROM audit WHERE action = 'firebase-row-failed'").n, 1);
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
+  g.fail = 'firestore';
+  let res = await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'babymo-faculty' });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /Nothing changed/);
+  assert.equal(raw("SELECT count(*) n FROM grants WHERE member = ?", jo.id).n, 1, 'still holds the tag');
+  res = await post(adm.cookie, { do: 'remove', id: String(jo.id) });
+  assert.equal(res.status, 400);
+  assert.equal(raw('SELECT removed FROM members WHERE id = ?', jo.id).removed, null, 'not removed while their app row stays');
+  assert.equal(raw("SELECT count(*) n FROM audit WHERE action = 'firebase-row-failed'").n, 2);
+  res = await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' });
+  assert.equal(res.status, 400);
+  assert.equal(raw("SELECT count(*) n FROM grants WHERE member = ? AND tag = 'journalclub'", jo.id).n, 0, 'not given');
+  g.fail = null;
+  assert.equal((await post(adm.cookie, { do: 'remove', id: String(jo.id) })).status, 303);
+  assert.equal(row(g, 'mo-test', 'members/jo@example.com'), null);
+});
+
+test('taking a tag the member does not hold touches no app row', async () => {
+  g.users['jc-test'] = [{ localId: 'u-9', email: 'jo@example.com' }];
+  g.docs['jc-test'] = { 'members/u-9': { role: { stringValue: 'member' }, inviteId: { stringValue: 'link-1' } } };
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident');
+  assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'journalclub' })).status, 303);
+  assert.ok(row(g, 'jc-test', 'members/u-9'));
+  assert.equal(g.calls.length, 0);
+});
+
+test('Journal club tag before the first sign-in: no Firebase user is made; the row comes with their first token', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident', { name: 'Jo Lim' });
+  db.raw.prepare('UPDATE members SET sub = NULL WHERE id = ?').run(jo.id);  // an invite nobody has used yet
+  assert.equal((await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' })).status, 303);
+  assert.equal((g.users['jc-test'] || []).length, 0, 'no user for an unproven email');
+  assert.equal(raw("SELECT count(*) n FROM audit WHERE action = 'firebase-row' AND detail = 'journalclub on: not-signed-in'").n, 1);
+  // they sign in with Google (proven email) and open Journal club
+  db.raw.prepare("UPDATE members SET sub = 'g-jo' WHERE id = ?").run(jo.id);
+  const out = await firebaseToken(env, await jo.who(), 'journalclub');
+  assert.equal(g.users['jc-test'][0].email, 'jo@example.com');
+  assert.equal(row(g, 'jc-test', `members/${out.uid}`).role, 'member');
 });
 
 test('each app is wired to its own tag and secret', () => {

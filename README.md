@@ -78,18 +78,6 @@ SHA-256 hash of the cookie value is stored), `audit` (every sign-in, invite, und
 
 ## Firebase member rows
 
-The two Firebase apps keep their own Firestore rules, so ntf-id keeps their member rows true to its tags when the
-app is listed in the `FIREBASE_SYNC` var (comma-separated; empty = off):
-
-- Giving `journalclub` writes `members/<uid>` = `{ email, name, role: 'member', inviteId: 'ntf-id', joinedAt }` in
-  the Journal club project (making the Firebase user first if there is none); giving `babymo-faculty` writes
-  `members/<email>` = `{ role: 'editor' (or 'admin' for an ntf-id admin), name }` in the Baby MO project. An existing
-  row is never overwritten.
-- Taking the tag away, or removing the member, deletes that row (access ends at once; the Firebase user and its data
-  stay). A Baby MO row with role `admin` is deleted only by an ntf-id admin.
-- Each write is in `audit` (`firebase-row`, or `firebase-row-failed` with the reason); a failure is shown on the
-  People page and the tag change itself stays.
-
-Each project has a service account `ntf-id-bridge` with a custom role `ntfIdBridge` (look up and create users,
-read, write and delete documents; nothing else). Its JSON key is the Worker secret `FIREBASE_MO_SA` or
-`FIREBASE_JC_SA`.
+The Baby MO and Journal club Firestore rules stay as they are, so ntf-id keeps those apps' member rows true to its
+tags (for the apps listed in the `FIREBASE_SYNC` var; empty = off). How it works, the service accounts and how to
+test: `NOTES.md`, "Firebase bridge".
