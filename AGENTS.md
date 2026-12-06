@@ -1,7 +1,7 @@
 # ntf-id
 
 Instructions for every AI assistant working here (Claude Code reads this through `CLAUDE.md`).
-Shared sign-in service for the anantf.com apps, planned at https://id.anantf.com. It sends a person to Google and
+Shared sign-in service for the anantf.com apps, at https://id.anantf.com. It sends a person to Google and
 back (server redirect flow), keeps members, levels and sessions in a D1 database and sets one session cookie for
 anantf.com and its subdomains; other apps' Workers ask it who is signed in over a service binding. Deployed by GitHub
 Actions (`deploy.yml`) as the Worker `ntf-id`.
@@ -29,7 +29,12 @@ a PR or an issue (neutral pointers like "ask the owner" are fine).
 
 ## Checks before merging
 
-None yet: the first build step adds `tools/check.mjs` (run by `.github/workflows/checks.yml`) and lists its commands here.
+- `node tools/check.mjs`: syntax check of `src/` and `tools/`, then the unit tests (`node --test test/*.test.mjs`,
+  Node 22 or newer; D1 is stood in for by `node:sqlite` with the real migrations).
+- A change to the session lookup, sign-in or routes: also `node tools/live-check.mjs` against the deployed Worker
+  (see `NOTES.md`).
+- A new file in `migrations/`: apply it with `npx wrangler@4 d1 migrations apply ntf-id --remote` **before** merging
+  (the deploy workflow does not apply migrations).
 
 ## Working with the maintainers
 
