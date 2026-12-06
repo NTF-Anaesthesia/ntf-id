@@ -92,10 +92,18 @@ export async function undoInvite(db, actor, memberId, now = Date.now()) {
   if (await changedByAdmin(db, row)) return { error: 'An admin has changed that member since; ask an admin.' };
   const fresh = row.created === row.invited_at;
   if (fresh) {
-    await db.prepare('UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL').bind(now, row.id).run();
+    const res = await db.prepare('UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL AND sub IS NULL')
+      .bind(now, row.id).run();
+    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in; ask an admin.' };
     await db.prepare('DELETE FROM grants WHERE member = ?').bind(row.id).run();
   } else {
-    await db.prepare("UPDATE members SET level = 'none', invited_by = NULL, invited_at = NULL WHERE id = ?").bind(row.id).run();
+    // Still the same invite, and no sign-in since (checked again in the write).
+    const res = await db.prepare(
+      `UPDATE members SET level = 'none', invited_by = NULL, invited_at = NULL
+       WHERE id = ? AND removed IS NULL AND invited_by = ? AND invited_at = ?
+         AND NOT EXISTS (SELECT 1 FROM audit WHERE actor = ? AND action IN ('signin', 'bind') AND at >= ?)`,
+    ).bind(row.id, actor.id, row.invited_at, row.id, row.invited_at).run();
+    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in; ask an admin.' };
   }
   await audit(db, { actor: actor.id, action: 'undo-invite', target: row.id, detail: fresh ? 'removed' : 'back to none', now });
   return { ok: true };
@@ -105,8 +113,16 @@ function adminTarget(actor, row) {
   if (!actor || !actor.admin) return 'Only admins can do that.';
   if (!row) return 'No such member.';
   if (row.id === actor.id) return 'You cannot change your own access.';
+  if (row.bot) return 'Test members cannot be changed here.';
   return null;
 }
+
+// Guards for writes that could leave no admin: the actor must still be an admin at write time, and taking admin
+// from someone (or removing an admin) needs another live admin to remain. Two admins acting on each other at the
+// same moment cannot both win.
+const ACTOR_STILL_ADMIN = 'EXISTS (SELECT 1 FROM members a WHERE a.id = ? AND a.admin = 1 AND a.removed IS NULL)';
+const ANOTHER_ADMIN = `(SELECT count(*) FROM members o WHERE o.admin = 1 AND o.removed IS NULL AND o.bot = 0
+  AND o.id != members.id) >= 1`;
 
 export async function setLevel(db, actor, memberId, level, now = Date.now()) {
   const row = await liveRow(db, memberId);
@@ -114,7 +130,9 @@ export async function setLevel(db, actor, memberId, level, now = Date.now()) {
   if (why) return { error: why };
   if (!LEVELS.includes(level)) return { error: 'Unknown level.' };
   if (row.level === level) return { ok: true };
-  await db.prepare('UPDATE members SET level = ? WHERE id = ? AND removed IS NULL').bind(level, row.id).run();
+  const res = await db.prepare(`UPDATE members SET level = ? WHERE id = ? AND removed IS NULL AND ${ACTOR_STILL_ADMIN}`)
+    .bind(level, row.id, actor.id).run();
+  if (res.meta.changes !== 1) return { error: 'Only admins can do that.' };
   await audit(db, { actor: actor.id, action: 'set-level', target: row.id, detail: `${row.level} -> ${level}`, now });
   return { ok: true };
 }
@@ -125,7 +143,10 @@ export async function setAdmin(db, actor, memberId, on, now = Date.now()) {
   if (why) return { error: why };
   const v = on ? 1 : 0;
   if (row.admin === v) return { ok: true };
-  await db.prepare('UPDATE members SET admin = ? WHERE id = ? AND removed IS NULL').bind(v, row.id).run();
+  const res = await db.prepare(
+    `UPDATE members SET admin = ? WHERE id = ? AND removed IS NULL AND ${ACTOR_STILL_ADMIN}${v ? '' : ` AND ${ANOTHER_ADMIN}`}`,
+  ).bind(v, row.id, actor.id).run();
+  if (res.meta.changes !== 1) return { error: v ? 'Only admins can do that.' : 'There must always be at least one admin.' };
   await audit(db, { actor: actor.id, action: 'set-admin', target: row.id, detail: on ? 'on' : 'off', now });
   return { ok: true };
 }
@@ -135,7 +156,11 @@ export async function removeMember(db, actor, memberId, now = Date.now()) {
   const row = await liveRow(db, memberId);
   const why = adminTarget(actor, row);
   if (why) return { error: why };
-  await db.prepare('UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL').bind(now, row.id).run();
+  const res = await db.prepare(
+    `UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL AND ${ACTOR_STILL_ADMIN}
+       AND (admin = 0 OR ${ANOTHER_ADMIN})`,
+  ).bind(now, row.id, actor.id).run();
+  if (res.meta.changes !== 1) return { error: 'Not removed: only admins can remove, and one admin must remain.' };
   const ended = await db.prepare('DELETE FROM sessions WHERE member = ?').bind(row.id).run();
   const tags = await db.prepare('DELETE FROM grants WHERE member = ?').bind(row.id).run();
   await audit(db, {

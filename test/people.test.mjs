@@ -273,3 +273,29 @@ test('People page: CSP allows only the NTF kit from elsewhere; no outside script
   assert.match(html, /<link rel="stylesheet" href="https:\/\/design\.anantf\.com\/v1\/app\.css">/);
   assert.doesNotMatch(html, /<script(?![^>]*src="\/app\.js")/);
 });
+
+test('two admins acting on each other: the second write fails, one admin always remains; bots are not changed', async () => {
+  const a = await member('ada@example.com', 'consultant', { admin: true });
+  const b = await member('bea@example.com', 'consultant', { admin: true });
+  const aWho = await a.actor();
+  const bWho = await b.actor();
+  assert.ok((await setAdmin(db, aWho, b.id, false)).ok);
+  // b's session shape was read before the change; the write checks again.
+  assert.match((await setAdmin(db, bWho, a.id, false)).error, /at least one admin|Only admins/);
+  assert.match((await removeMember(db, bWho, a.id)).error, /Not removed/);
+  assert.match((await setLevel(db, bWho, a.id, 'resident')).error, /Only admins/);
+  assert.equal(raw('SELECT admin FROM members WHERE id = ?', a.id).admin, 1);
+  db.raw.prepare("INSERT INTO members (email, sub, level, admin, bot, created) VALUES ('bot-x@example.com', 'bot:x', 'resident', 0, 1, 1)").run();
+  const bot = raw("SELECT id FROM members WHERE sub = 'bot:x'").id;
+  for (const r of [await setLevel(db, aWho, bot, 'senior'), await setAdmin(db, aWho, bot, true), await removeMember(db, aWho, bot)]) {
+    assert.match(r.error, /Test members/);
+  }
+});
+
+test('People page: unknown ?ok= values show nothing', async () => {
+  const sen = await member('sam@example.com', 'senior');
+  for (const k of ['constructor', '__proto__', 'toString']) {
+    const t = await (await handle(req(`/people?ok=${k}`, { cookie: sen.cookie }), env)).text();
+    assert.doesNotMatch(t, /id-note--ok|native code|object Object/, k);
+  }
+});

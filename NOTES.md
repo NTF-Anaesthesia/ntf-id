@@ -21,7 +21,8 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   any holder or an admin. Every change is a row in `audit`. No mail is sent: the inviter copies a WhatsApp message.
   `tools/seed-member.mjs` stays for bootstrapping an admin. Never commit the emails used.
 - Looks: the NTF kit `https://design.anantf.com/v1/app.css` (the only outside load: the CSP allows its styles, fonts
-  and images; no outside script). `<html class="app">` is needed for the kit's box-sizing rule.
+  and images; no outside script). `design.anantf.com` is the maintainers' own `ntf-design` Worker, already a trusted
+  anantf.com host. `<html class="app">` is needed for the kit's box-sizing rule.
 - HTML answers carry `Cache-Control: no-store, no-transform`; `no-transform` keeps the zone's automatic Web Analytics
   beacon out of these pages (the CSP would block it and log a console error).
 - The ID token is checked with WebCrypto, not a library: no `npm install` is needed to build or deploy (the deploy

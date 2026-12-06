@@ -188,7 +188,8 @@ export async function peoplePost(request, env, cfg, actor) {
 
 // GET /people: the ?added= card is shown only to the member who made that invite.
 export async function peopleGet(env, cfg, actor, url, setCookie) {
-  const notice = OK[url.searchParams.get('ok')] || '';
+  const k = url.searchParams.get('ok');
+  const notice = k && Object.hasOwn(OK, k) ? OK[k] : '';
   let added = null;
   const id = Number(url.searchParams.get('added'));
   if (actor && Number.isSafeInteger(id) && id > 0) {
