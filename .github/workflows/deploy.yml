@@ -22,6 +22,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      # Checkout first: the gate below looks for wrangler.jsonc in the checkout.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # stamp-versions dates each app by its last commit
       - name: Secrets present?
         id: gate
         run: |
@@ -34,10 +38,6 @@ jobs:
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
-        if: steps.gate.outputs.go == 'true'
-        with:
-          fetch-depth: 0   # stamp-versions dates each app by its last commit
       - uses: actions/setup-node@v4
         if: steps.gate.outputs.go == 'true'
         with:
