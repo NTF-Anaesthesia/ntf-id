@@ -152,10 +152,17 @@ export async function setAdmin(db, actor, memberId, on, now = Date.now()) {
 }
 
 // Removes a member: the row is kept (marked removed) for the log; their sessions and tags go at once.
-export async function removeMember(db, actor, memberId, now = Date.now()) {
+// `before(member, tags)`, if given, runs once the actor may do this and before anything is written; an { error }
+// from it stops the removal (the Firebase rows go first, so a failure there can simply be tried again).
+export async function removeMember(db, actor, memberId, now = Date.now(), { before } = {}) {
   const row = await liveRow(db, memberId);
   const why = adminTarget(actor, row);
   if (why) return { error: why };
+  if (before) {
+    const { results: held } = await db.prepare('SELECT tag FROM grants WHERE member = ?').bind(row.id).all();
+    const stop = await before(memberShape(row), held.map((t) => t.tag));
+    if (stop && stop.error) return stop;
+  }
   const res = await db.prepare(
     `UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL AND ${ACTOR_STILL_ADMIN}
        AND (admin = 0 OR ${ANOTHER_ADMIN})`,
@@ -170,13 +177,23 @@ export async function removeMember(db, actor, memberId, now = Date.now()) {
   return { ok: true };
 }
 
-export async function setTag(db, actor, memberId, tag, on, now = Date.now()) {
+// `before(member, held)`, if given, runs once the actor may do this and before the grant is written (held: whether
+// the member holds the tag now); an { error } from it leaves the tag as it was.
+export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { before } = {}) {
   if (!canGiveTag(actor, tag)) {
     return { error: tag === 'journalclub' ? 'Only admins give the Journal club tag.' : 'Only Baby MO faculty or admins can do that.' };
   }
   const row = await liveRow(db, memberId);
   if (!row) return { error: 'No such member.' };
   if (row.bot) return { error: 'Test members cannot be changed here.' };
+  if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
+    return { error: 'Only an admin can take Baby MO faculty from an admin.' };
+  }
+  if (before) {
+    const held = !!(await db.prepare('SELECT 1 AS x FROM grants WHERE member = ? AND tag = ?').bind(row.id, tag).first());
+    const stop = await before(memberShape(row), held);
+    if (stop && stop.error) return stop;
+  }
   if (on) {
     const res = await db.prepare('INSERT OR IGNORE INTO grants (member, tag, by, at) VALUES (?, ?, ?, ?)')
       .bind(row.id, tag, actor.id, now).run();
@@ -186,6 +203,11 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now()) {
     if (res.meta.changes) await audit(db, { actor: actor.id, action: 'tag-remove', target: row.id, detail: tag, now });
   }
   return { ok: true };
+}
+
+// What the Firebase bridge needs to know about the member whose tags changed.
+function memberShape(row) {
+  return { id: row.id, email: row.email, name: row.name || '', admin: row.admin === 1, signedIn: !!row.sub };
 }
 
 // Finds a live member by email (for giving a tag by email).

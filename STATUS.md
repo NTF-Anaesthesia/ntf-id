@@ -5,12 +5,14 @@
   `session()` over the service binding, `/me`, sign-out, test-door bots.
 - 6 Dec 2026: People page at https://id.anantf.com/people: add a colleague, my invites, Baby MO faculty, admins'
   list (level, admin, tags, remove). NTF kit looks.
+- 6 Dec 2026: Firebase bridge: `firebaseToken(cookie, app)` over the binding for Baby MO faculty and Journal club;
+  member-row sync built but off (`FIREBASE_SYNC` empty) until each app's own step turns it on.
 
 ## Waiting on the owners
 - Nothing recorded here yet.
 
 ## Next
-1. Other apps ask `ntf-id` over the binding (guides, SAQ marker, then the Firebase bridges).
+1. Baby MO faculty page, then Journal club, sign in through `firebaseToken` and turn their row sync on.
 
 ## Recently done
 - 6 Dec 2026: repo created and filled from the template.

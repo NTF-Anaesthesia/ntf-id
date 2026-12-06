@@ -6,7 +6,8 @@ import {
   canGiveTag, everyone, invite, inviteLevels, memberByEmail, myInvites, removeMember, setAdmin, setLevel, setTag,
   undoInvite, withTag,
 } from './people.js';
-import { LEVELS } from './store.js';
+import { audit, LEVELS } from './store.js';
+import { APP_OF_TAG, syncTag } from './firebase.js';
 
 export const LEVEL_LABEL = { none: 'Not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
 export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty' };
@@ -171,12 +172,25 @@ export async function peoplePost(request, env, cfg, actor) {
     case 'undo': out = await undoInvite(env.DB, actor, get('id')); ok = 'undone'; break;
     case 'level': out = await setLevel(env.DB, actor, get('id'), get('level')); ok = 'level'; break;
     case 'admin': out = await setAdmin(env.DB, actor, get('id'), get('on') === '1'); ok = 'admin'; break;
-    case 'remove': out = await removeMember(env.DB, actor, get('id')); ok = 'removed'; break;
-    case 'tag-on': case 'tag-off':
-      out = await setTag(env.DB, actor, get('id'), get('tag'), action === 'tag-on'); ok = 'tag'; break;
-    case 'tag-on-email': {
-      const m = await memberByEmail(env.DB, get('email'));
-      out = m ? await setTag(env.DB, actor, m.id, get('tag'), true) : { error: 'No member with that email: add them first, or ask them to sign in once.' };
+    case 'remove':
+      out = await removeMember(env.DB, actor, get('id'), Date.now(), {
+        before: (m, tags) => firebaseRows(env, actor, m, tags.map((t) => [t, false])),
+      });
+      ok = 'removed';
+      break;
+    case 'tag-on': case 'tag-off': case 'tag-on-email': {
+      const on = action !== 'tag-off';
+      const tag = get('tag');
+      let id = get('id');
+      if (action === 'tag-on-email') {
+        const m = await memberByEmail(env.DB, get('email'));
+        if (!m) { out = { error: 'No member with that email: add them first, or ask them to sign in once.' }; break; }
+        id = m.id;
+      }
+      // Giving: the app row is (re)written every time, so giving again repairs it. Taking: only from a holder.
+      out = await setTag(env.DB, actor, id, tag, on, Date.now(), {
+        before: (m, held) => (on || held ? firebaseRows(env, actor, m, [[tag, on]]) : null),
+      });
       ok = 'tag';
       break;
     }
@@ -184,6 +198,36 @@ export async function peoplePost(request, env, cfg, actor) {
   }
   if (out.error) return peoplePage(env, cfg, actor, { error: out.error, status: 400 });
   return redirect(`${cfg.self}/people?ok=${ok}`, { status: 303 });
+}
+
+// Firebase apps: give or take each app's member row to match a tag change, before the change is written here, so a
+// failure leaves both sides as they were and the same button can simply be pressed again. Every outcome is audited.
+async function firebaseRows(env, actor, member, changes) {
+  const failed = [];
+  for (const [tag, on] of changes) {
+    const app = APP_OF_TAG[tag];
+    if (!app) continue;
+    let res;
+    try {
+      res = await syncTag(env, app, member, on, { actorAdmin: !!actor.admin });
+    } catch (e) {
+      res = { error: String((e && e.message) || e).slice(0, 200) };
+    }
+    const bad = res.error || res.skipped === 'app-admin';
+    if (res.done || bad || res.skipped === 'not-signed-in') {
+      try {
+        await audit(env.DB, {
+          actor: actor.id, action: bad ? 'firebase-row-failed' : 'firebase-row', target: member.id,
+          detail: `${app} ${on ? 'on' : 'off'}: ${res.done || res.error || res.skipped}`,
+        });
+      } catch (e) {
+        console.error('audit', String((e && e.message) || e));
+      }
+    }
+    if (bad) failed.push(res.skipped === 'app-admin' ? `${TAG_LABEL[tag]} (an app admin: only an admin can do this)` : TAG_LABEL[tag]);
+  }
+  if (!failed.length) return null;
+  return { error: `Nothing changed: the ${failed.join(' and ')} app could not be updated just now. Try again in a minute.` };
 }
 
 // GET /people: the ?added= card is shown only to the member who made that invite.

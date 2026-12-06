@@ -34,3 +34,28 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
 - A person nobody has added gets a member row with level `none` on first sign-in, so an invite later just raises the
   level of that row. A member found by `sub` whose Google address changed gets the new address, unless another live row
   holds it. Removed rows are kept (for the log); a removed person who signs in again gets a fresh `none` row.
+- **Firebase bridge** (`src/firebase.js`, RPC `firebaseToken` in the README):
+  - Each Firebase project (Baby MO's, Journal club's) has a service account `ntf-id-bridge` with a custom role
+    `ntfIdBridge`: `firebaseauth.users.get` and `.create`, `datastore.entities.get`, `.create`, `.update`,
+    `.delete`, nothing else. Its JSON key is the Worker secret `FIREBASE_MO_SA` / `FIREBASE_JC_SA` (maintainers keep
+    copies in their secret store). No firebase-admin: the OAuth grant, custom tokens and REST calls use WebCrypto.
+  - Checked live on both projects (6 Dec 2026): after `signInWithCustomToken` for an existing user, the ID token
+    carries `email` and `email_verified: true` (from the user record) and `firebase.sign_in_provider: 'custom'`, so
+    Baby MO's email-keyed rules and Journal club's `members/<uid>` rules work unchanged.
+  - Row sync, per app listed in `FIREBASE_SYNC`: giving `journalclub` writes `members/<uid>` = `{ email, name,
+    role: 'member', inviteId: 'ntf-id', joinedAt }`; giving `babymo-faculty` writes `members/<email>` = `{ role:
+    'editor' (or 'admin' for an ntf-id admin), name }`. An existing row is never overwritten. Taking the tag from a
+    holder, or removing the member, deletes the row; a Baby MO row with role `admin` only by an ntf-id admin. The
+    Firebase user and its data always stay.
+  - Order: the Firebase write runs first, after the permission check; if it fails, nothing changes in ntf-id either
+    and the page says so, so the same button can be pressed again. Every outcome is an `audit` row (`firebase-row`,
+    `firebase-row-failed`).
+  - A Firebase user is made (with a verified email) only for an email Google has proven: a live session, or a member
+    who has signed in. A Journal club tag given to an unused invite waits; `firebaseToken` writes the row on the
+    person's first visit (it also re-makes any missing row for a tag holder).
+  - Test: unit tests fake Google in memory (`test/firebase.test.mjs`). Live: deploy a throwaway Worker bound to
+    `ntf-id` that answers `Response.json(await env.ID.firebaseToken(request.headers.get('Cookie'), app))`, give a
+    test-door bot the tag with `wrangler d1 execute`, exchange the token at Identity Toolkit
+    `accounts:signInWithCustomToken` with the app's public web API key, read the bot's own member document with the
+    ID token (404 = rules let it in, 403 = refused); then delete the bot's Firebase user, the grant and the Worker.
+
