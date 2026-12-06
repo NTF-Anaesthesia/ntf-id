@@ -172,14 +172,16 @@ export async function firebaseToken(env, who, app, now = Date.now()) {
   const uid = await uidFor(sa, who.email, who.name);
   // A tag given before the member's first sign-in could not make their Journal club row (no proven email then):
   // it is made here, on their first visit. createDoc never overwrites, so this is a no-op for everyone else.
-  if (syncOn(env, app)) await writeRow(sa, a, { ...who, signedIn: true }, uid, now);
+  // Here nobody else is acting, so a Baby MO row made at this point is always 'editor' (never 'admin').
+  if (syncOn(env, app)) await writeRow(sa, a, { ...who, signedIn: true }, uid, now, { asAdmin: false });
   return { token: await customToken(sa, uid, now), uid, email: who.email, expiresIn: TOKEN_TTL_S };
 }
 
-async function writeRow(sa, a, member, uid, now) {
+// Baby MO 'admin' only when an ntf-id admin gives the tag to another ntf-id admin; anyone else gets 'editor'.
+async function writeRow(sa, a, member, uid, now, { asAdmin = false } = {}) {
   const email = String(member.email).toLowerCase();
   if (a.rowBy === 'email') {
-    return createDoc(sa, `members/${email}`, { role: member.admin ? 'admin' : 'editor', name: String(member.name || '').slice(0, 100) });
+    return createDoc(sa, `members/${email}`, { role: asAdmin ? 'admin' : 'editor', name: String(member.name || '').slice(0, 100) });
   }
   return createDoc(sa, `members/${uid}`, {
     email, name: String(member.name || email).slice(0, 100), role: 'member', inviteId: 'ntf-id', joinedAt: new Date(now),
@@ -203,7 +205,7 @@ export async function syncTag(env, app, member, on, { actorAdmin = false, now = 
   if (a.rowBy === 'email') {
     // Baby MO: members/<lower-case email> = { role: admin | editor, name }.
     const path = `members/${email}`;
-    if (on) return { done: (await writeRow(sa, a, member, null, now)) ? 'created' : 'kept' };
+    if (on) return { done: (await writeRow(sa, a, member, null, now, { asAdmin: !!(actorAdmin && member.admin) })) ? 'created' : 'kept' };
     const row = await getDoc(sa, path);
     if (!row) return { done: 'none' };
     // Only an ntf-id admin may take away a Baby MO admin's row (in the app, editors cannot remove members).

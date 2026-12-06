@@ -36,4 +36,6 @@ main>p,main>form{padding:0 var(--app-s1)}
 .id-level{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--app-s2);margin:0 0 var(--app-s3)}
 .id-level .app-field{flex:1 1 12rem;margin:0}
 .id-buttons{display:flex;flex-wrap:wrap;gap:var(--app-s2);margin:0 0 var(--app-s3)}
+.id-foot{display:flex;flex-wrap:wrap;gap:0 var(--app-s4)}
+.id-foot a,.id-tap{display:inline-flex;align-items:center;min-height:44px}
 .id-remove summary{cursor:pointer;color:var(--app-bad);font-size:var(--app-t-subhead);padding:var(--app-s2) 0}`;

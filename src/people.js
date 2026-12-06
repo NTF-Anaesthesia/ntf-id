@@ -2,7 +2,7 @@
 // actor's live session; the People page only shows what these functions would allow. Every change is audited.
 // Each function takes the D1 binding and the actor (the session shape: { id, email, level, rank, tags, admin }).
 
-import { audit, LEVELS, TAGS } from './store.js';
+import { audit, gmailTwins, LEVELS, TAGS } from './store.js';
 
 export const INVITE_LEVELS = ['resident', 'senior', 'consultant'];
 const EMAIL_RE = /^[^\s@<>"'(),;:\\]+@[^\s@<>"'(),;:\\]+\.[^\s@<>"'(),;:\\]+$/;
@@ -13,6 +13,16 @@ export function normEmail(value) {
 }
 
 const rankOf = (level) => LEVELS.indexOf(level);
+
+// Test-door bots act only on made-up test addresses (bots and example.com invites), never on a real person, so a
+// leaked door secret cannot change, tag or plant real members. People cannot change bots either.
+const TEST_DOMAIN = '@example.com';
+const isTestAddress = (email) => String(email || '').toLowerCase().endsWith(TEST_DOMAIN);
+const BOT_ONLY = 'Test members can act only on test addresses.';
+function botRule(actor, row) {
+  if (actor && actor.bot) return isTestAddress(row.email) ? null : BOT_ONLY;
+  return row.bot ? 'Test members cannot be changed here.' : null;
+}
 const isMember = (actor) => !!actor && (actor.admin || actor.rank >= 1);
 
 // Levels this actor may give in an invite: their own or below (admins: any).
@@ -41,7 +51,10 @@ export async function invite(db, actor, { email, level }, now = Date.now()) {
   if (!e) return { error: 'That does not look like an email address.' };
   if (!inviteLevels(actor).includes(level)) return { error: 'You can add colleagues at your own level or below.' };
   if (e === actor.email) return { error: 'That is your own email.' };
-  const existing = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(e).first();
+  if (actor.bot && !isTestAddress(e)) return { error: BOT_ONLY };
+  // The same Gmail account typed in another form (dots, +tag, googlemail.com) counts as the same colleague.
+  const existing = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(e).first()
+    || (await gmailTwins(db, e))[0];
   if (existing) {
     if (existing.bot) return { error: 'That address cannot be added.' };
     if (existing.level !== 'none') return { error: 'That colleague is already a member.' };
@@ -75,6 +88,12 @@ async function inviteUsed(db, row) {
   return !!signedIn;
 }
 
+const NO_TAGS = 'NOT EXISTS (SELECT 1 FROM grants t WHERE t.member = members.id)';
+
+async function holdsTag(db, id) {
+  return !!(await db.prepare('SELECT 1 AS x FROM grants WHERE member = ? LIMIT 1').bind(id).first());
+}
+
 async function changedByAdmin(db, row) {
   const hit = await db.prepare(
     "SELECT 1 FROM audit WHERE target = ? AND action IN ('set-level', 'set-admin') AND at >= ? LIMIT 1",
@@ -88,22 +107,27 @@ export async function undoInvite(db, actor, memberId, now = Date.now()) {
   if (!isMember(actor)) return { error: 'Only members can undo invites.' };
   const row = await liveRow(db, memberId);
   if (!row || row.invited_by !== actor.id || row.invited_at == null) return { error: 'Only the person who made an invite can undo it.' };
+  const botWhy = botRule(actor, row);
+  if (botWhy) return { error: botWhy };
+  // Tags (and any app row that hangs on them) are taken off first, on purpose, by whoever may.
+  if (await holdsTag(db, row.id)) {
+    return { error: 'That colleague holds a tag (Journal club or Baby MO faculty); ask an admin to take it off first.' };
+  }
   if (await inviteUsed(db, row)) return { error: 'That colleague has already signed in; ask an admin.' };
   if (await changedByAdmin(db, row)) return { error: 'An admin has changed that member since; ask an admin.' };
   const fresh = row.created === row.invited_at;
   if (fresh) {
-    const res = await db.prepare('UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL AND sub IS NULL')
+    const res = await db.prepare(`UPDATE members SET removed = ? WHERE id = ? AND removed IS NULL AND sub IS NULL AND ${NO_TAGS}`)
       .bind(now, row.id).run();
-    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in; ask an admin.' };
-    await db.prepare('DELETE FROM grants WHERE member = ?').bind(row.id).run();
+    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in or been given a tag; ask an admin.' };
   } else {
     // Still the same invite, and no sign-in since (checked again in the write).
     const res = await db.prepare(
       `UPDATE members SET level = 'none', invited_by = NULL, invited_at = NULL
        WHERE id = ? AND removed IS NULL AND invited_by = ? AND invited_at = ?
-         AND NOT EXISTS (SELECT 1 FROM audit WHERE actor = ? AND action IN ('signin', 'bind') AND at >= ?)`,
+         AND NOT EXISTS (SELECT 1 FROM audit WHERE actor = ? AND action IN ('signin', 'bind') AND at >= ?) AND ${NO_TAGS}`,
     ).bind(row.id, actor.id, row.invited_at, row.id, row.invited_at).run();
-    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in; ask an admin.' };
+    if (res.meta.changes !== 1) return { error: 'That colleague has just signed in or been given a tag; ask an admin.' };
   }
   await audit(db, { actor: actor.id, action: 'undo-invite', target: row.id, detail: fresh ? 'removed' : 'back to none', now });
   return { ok: true };
@@ -113,8 +137,7 @@ function adminTarget(actor, row) {
   if (!actor || !actor.admin) return 'Only admins can do that.';
   if (!row) return 'No such member.';
   if (row.id === actor.id) return 'You cannot change your own access.';
-  if (row.bot) return 'Test members cannot be changed here.';
-  return null;
+  return botRule(actor, row);
 }
 
 // Guards for writes that could leave no admin: the actor must still be an admin at write time, and taking admin
@@ -185,7 +208,8 @@ export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { b
   }
   const row = await liveRow(db, memberId);
   if (!row) return { error: 'No such member.' };
-  if (row.bot) return { error: 'Test members cannot be changed here.' };
+  const botWhy = botRule(actor, row);
+  if (botWhy) return { error: botWhy };
   if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
     return { error: 'Only an admin can take Baby MO faculty from an admin.' };
   }
@@ -214,7 +238,10 @@ function memberShape(row) {
 export async function memberByEmail(db, email) {
   const e = normEmail(email);
   if (!e) return null;
-  return db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(e).first();
+  const exact = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(e).first();
+  if (exact) return exact;
+  const twins = await gmailTwins(db, e);
+  return twins.length === 1 ? twins[0] : null;
 }
 
 const LIST_COLS = `m.id, m.email, m.name, m.level, m.admin, m.sub, m.created, m.invited_at, m.invited_by,
@@ -236,20 +263,29 @@ export async function myInvites(db, actor) {
   return out;
 }
 
+// Who a list may show this viewer: real members for people; for a test bot, only test addresses (never a real person).
+const listScope = (viewer) => (viewer && viewer.bot ? `m.email LIKE '%${TEST_DOMAIN}'` : 'm.bot = 0');
+export const EVERYONE_CAP = 2000;
+
 // Everyone live (admins' list), test bots left out; highest level first, then by name or email.
-export async function everyone(db) {
+// The array carries `total`: the full count, which is more than its length when the list is capped.
+export async function everyone(db, viewer) {
+  const scope = listScope(viewer);
   const { results } = await db.prepare(
-    `SELECT ${LIST_COLS} FROM members m WHERE m.removed IS NULL AND m.bot = 0
+    `SELECT ${LIST_COLS} FROM members m WHERE m.removed IS NULL AND ${scope}
      ORDER BY CASE m.level WHEN 'consultant' THEN 0 WHEN 'senior' THEN 1 WHEN 'resident' THEN 2 ELSE 3 END,
-       lower(COALESCE(NULLIF(m.name, ''), m.email)) LIMIT 2000`,
+       lower(COALESCE(NULLIF(m.name, ''), m.email)) LIMIT ${EVERYONE_CAP}`,
   ).all();
-  return results.map(listShape);
+  const list = results.map(listShape);
+  list.total = list.length < EVERYONE_CAP ? list.length
+    : (await db.prepare(`SELECT count(*) AS n FROM members m WHERE m.removed IS NULL AND ${scope}`).first()).n;
+  return list;
 }
 
-export async function withTag(db, tag) {
+export async function withTag(db, tag, viewer) {
   const { results } = await db.prepare(
     `SELECT ${LIST_COLS} FROM members m JOIN grants g ON g.member = m.id AND g.tag = ?
-     WHERE m.removed IS NULL AND m.bot = 0 ORDER BY lower(COALESCE(NULLIF(m.name, ''), m.email))`,
+     WHERE m.removed IS NULL AND ${listScope(viewer)} ORDER BY lower(COALESCE(NULLIF(m.name, ''), m.email))`,
   ).bind(tag).all();
   return results.map(listShape);
 }

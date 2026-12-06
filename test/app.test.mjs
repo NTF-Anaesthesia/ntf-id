@@ -79,7 +79,7 @@ test('state missing or wrong is refused', async () => {
   for (const tamper of ['state', 'no-cookie', 'no-state']) {
     const res = await signIn({ tamper });
     assert.equal(sid(res), undefined, tamper);
-    assert.match(decodeURIComponent(res.headers.get('Location')), /state missing or wrong/, tamper);
+    assert.match(decodeURIComponent(res.headers.get('Location')), /[?&]e=state/, tamper);
   }
   assert.equal(env.DB.raw.prepare('SELECT count(*) n FROM sessions').get().n, 0);
 });
@@ -96,7 +96,7 @@ test('a token that fails its checks makes no session', async () => {
 
 test('Google error answer is refused', async () => {
   const res = await handle(req('/callback?error=access_denied&state=x'), env);
-  assert.match(decodeURIComponent(res.headers.get('Location')), /Google said access_denied/);
+  assert.match(decodeURIComponent(res.headers.get('Location')), /[?&]e=cancelled/);
   assert.equal(sid(res), undefined);
 });
 
@@ -145,14 +145,14 @@ test('first sign-in never binds a removed row or a row already bound to another 
   env.DB.raw.prepare("UPDATE members SET sub = '3000003' WHERE id = ?").run(bound);
   const r2 = await signIn({ claims: { sub: '4000004', email: 'cara.ng@example.com' } });
   assert.equal(sid(r2), undefined);
-  assert.match(decodeURIComponent(r2.headers.get('Location')), /linked to another Google account/);
+  assert.match(decodeURIComponent(r2.headers.get('Location')), /[?&]e=linked/);
   assert.equal(env.DB.raw.prepare('SELECT sub FROM members WHERE id = ?').get(bound).sub, '3000003');
 });
 
 test('an uninvited person is signed in with level none', async () => {
   const res = await signIn({ claims: { sub: '5000005', email: 'dan.ong@example.com', name: 'Dan Ong' } });
   const who = await session(env, `__Secure-ntf_sid=${sid(res)}`);
-  assert.deepEqual(who, { id: who.id, name: 'Dan Ong', email: 'dan.ong@example.com', level: 'none', rank: 0, tags: [], admin: false });
+  assert.deepEqual(who, { id: who.id, name: 'Dan Ong', email: 'dan.ong@example.com', level: 'none', rank: 0, tags: [], admin: false, bot: false });
 });
 
 test('session() returns the agreed shape with tags and admin', async () => {
@@ -162,7 +162,7 @@ test('session() returns the agreed shape with tags and admin', async () => {
   const cookie = `other=1; __Secure-ntf_sid=${sid(res)}; x=y`;
   assert.deepEqual(await session(env, cookie), {
     id, name: 'Eve Koh', email: 'eve.koh@example.com', level: 'consultant', rank: 3,
-    tags: ['babymo-faculty', 'journalclub'], admin: true,
+    tags: ['babymo-faculty', 'journalclub'], admin: true, bot: false,
   });
   // A Request works as well as a Cookie header.
   assert.equal((await session(env, new Request('https://guides.anantf.com/', { headers: { Cookie: cookie } }))).id, id);
@@ -213,7 +213,7 @@ test('sign-out removes the session server-side and clears the cookie', async () 
 test('sign-out from a form keeps a safe return address only', async () => {
   const form = (ret) => req('/signout', { method: 'POST', headers: { ...sameSite, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `return=${encodeURIComponent(ret)}` });
   assert.equal((await handle(form('https://guides.anantf.com/'), env)).headers.get('Location'), 'https://guides.anantf.com/');
-  assert.equal((await handle(form('https://evil.example.com/'), env)).headers.get('Location'), `${ID}/`);
+  assert.equal((await handle(form('https://evil.example.com/'), env)).headers.get('Location'), `${ID}/?out=1`);
 });
 
 test('changing requests without same-origin are refused', async () => {
