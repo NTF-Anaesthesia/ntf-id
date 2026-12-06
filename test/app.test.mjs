@@ -65,7 +65,7 @@ test('a full sign-in sets the session cookie for anantf.com and returns home', a
   const c = setCookies(res).find((x) => x.startsWith('__Secure-ntf_sid='));
   assert.match(c, /^__Secure-ntf_sid=[A-Za-z0-9_-]{43}; Domain=anantf.com; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
   assert.ok(setCookies(res).some((x) => /^__Host-ntf_flow=; .*Max-Age=0/.test(x)), 'flow cookie cleared');
-  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  assert.equal(res.headers.get('Cache-Control'), 'no-store, no-transform');
   // Google was asked with the secret, by POST to the token address.
   assert.match(google.calls.find((x) => x.url.includes('oauth2.googleapis.com/token')).body, /client_secret=not-a-real-secret/);
   // Only the hash is stored.
@@ -317,5 +317,5 @@ test('a missing REDIRECT_URI gives an error page, not a crash', async () => {
 test('unknown routes and methods', async () => {
   assert.equal((await handle(req('/nope'), env)).status, 404);
   assert.equal((await handle(req('/callback', { method: 'POST', headers: sameSite }), env)).status, 405);
-  assert.deepEqual(ROUTE_LIST.sort(), ['/', '/app.css', '/app.js', '/callback', '/me', '/signin', '/signout', '/test/session']);
+  assert.deepEqual(ROUTE_LIST.sort(), ['/', '/app.css', '/app.js', '/callback', '/me', '/people', '/signin', '/signout', '/test/session']);
 });

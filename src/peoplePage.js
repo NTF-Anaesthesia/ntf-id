@@ -1,0 +1,201 @@
+// The People page: add a colleague, my invites, Baby MO faculty, and (admins) everyone.
+// Drawn on the server; every button is a same-origin form POST checked again in src/people.js.
+
+import { esc, page, redirect } from './http.js';
+import {
+  canGiveTag, everyone, invite, inviteLevels, memberByEmail, myInvites, removeMember, setAdmin, setLevel, setTag,
+  undoInvite, withTag,
+} from './people.js';
+import { LEVELS } from './store.js';
+
+export const LEVEL_LABEL = { none: 'Not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
+export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty' };
+const GUIDES = 'https://guides.anantf.com';
+
+const OK = {
+  undone: 'Invite undone.',
+  level: 'Level changed.',
+  admin: 'Admin changed.',
+  removed: 'Member removed; their sign-ins have ended.',
+  tag: 'Tag changed.',
+};
+
+export function inviteMessage(actor, member) {
+  const from = actor.name || actor.email;
+  return `Hi! I have added you to the NTF Anaesthesia members' pages on anantf.com (${LEVEL_LABEL[member.level] || member.level}). `
+    + `Open ${GUIDES} and tap "Sign in with Google", using your Google account ${member.email}. `
+    + `Use Chrome or Safari: Google does not allow sign-in inside WhatsApp's own browser. - ${from}`;
+}
+
+const who = (m) => (m.name ? `${esc(m.name)} <span class="app-muted">${esc(m.email)}</span>` : esc(m.email));
+
+function form(action, fields, button, cls = 'app-btn app-btn--outline app-btn--small') {
+  const hidden = Object.entries({ do: action, ...fields })
+    .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
+  return `<form method="post" action="/people" class="id-inline">${hidden}<button type="submit" class="${cls}">${button}</button></form>`;
+}
+
+function levelOptions(levels, selected) {
+  return levels.map((l) => `<option value="${l}"${l === selected ? ' selected' : ''}>${esc(LEVEL_LABEL[l])}</option>`).join('');
+}
+
+function badges(m) {
+  const b = [`<span class="app-badge app-badge--ink">${esc(LEVEL_LABEL[m.level] || m.level)}</span>`];
+  if (m.admin) b.push('<span class="app-badge">Admin</span>');
+  for (const t of m.tags) b.push(`<span class="app-badge app-badge--ok">${esc(TAG_LABEL[t] || t)}</span>`);
+  return `<span class="id-badges">${b.join(' ')}</span>`;
+}
+
+function addSection(actor) {
+  const levels = inviteLevels(actor);
+  return `<section class="app-section"><h2 class="app-section-header">Add a colleague</h2>
+  <form method="post" action="/people" class="app-card">
+    <input type="hidden" name="do" value="invite">
+    <label class="app-field"><span class="app-field-label">Their Google account email</span>
+      <input class="app-input" type="email" name="email" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com"></label>
+    <label class="app-field"><span class="app-field-label">Level (yours or below)</span>
+      <select class="app-input" name="level">${levelOptions(levels, levels[0])}</select></label>
+    <button type="submit" class="app-btn app-btn--primary app-btn--block">Add</button>
+  </form>
+  <p class="app-section-footer">No email is sent: you get a message to paste into WhatsApp. They are in as soon as they sign in with that Google account.</p></section>`;
+}
+
+function messageCard(actor, member) {
+  const msg = inviteMessage(actor, member);
+  return `<section class="app-section"><div class="app-card app-card--accent">
+    <h2 class="app-card-title">Added ${esc(member.email)}</h2>
+    <p class="app-small">Send them this message:</p>
+    <textarea class="app-input id-msg" id="msg" readonly rows="5">${esc(msg)}</textarea>
+    <div class="app-card-actions">
+      <button type="button" class="app-btn app-btn--primary" data-copy-from="msg">Copy message</button>
+      <a class="app-btn app-btn--plain" href="https://wa.me/?text=${esc(encodeURIComponent(msg))}" rel="noopener noreferrer">Open WhatsApp</a>
+    </div></div></section>`;
+}
+
+function invitesSection(list) {
+  if (!list.length) return '';
+  const rows = list.map((m) => `<li class="app-row id-row"><span class="app-row-body">
+      <span class="app-row-title">${who(m)}</span>
+      <span class="app-row-sub">${esc(LEVEL_LABEL[m.level])} · ${m.used ? 'signed in' : 'waiting for their first sign-in'}</span></span>
+      ${m.used ? '' : form('undo', { id: m.id }, 'Undo')}</li>`).join('');
+  return `<section class="app-section"><h2 class="app-section-header">My invites</h2><ul class="app-list">${rows}</ul>
+    <p class="app-section-footer">You can undo an invite until they first sign in. After that, ask an admin.</p></section>`;
+}
+
+function babymoSection(list) {
+  const rows = list.map((m) => `<li class="app-row id-row"><span class="app-row-body"><span class="app-row-title">${who(m)}</span></span>
+      ${form('tag-off', { id: m.id, tag: 'babymo-faculty' }, 'Remove')}</li>`).join('')
+    || '<li class="app-row"><span class="app-row-body app-muted">No one yet.</span></li>';
+  return `<section class="app-section"><h2 class="app-section-header">Baby MO faculty (${list.length})</h2>
+  <ul class="app-list">${rows}</ul>
+  <form method="post" action="/people" class="app-card id-gap">
+    <input type="hidden" name="do" value="tag-on-email"><input type="hidden" name="tag" value="babymo-faculty">
+    <label class="app-field"><span class="app-field-label">Add a member as faculty (their email)</span>
+      <input class="app-input" type="email" name="email" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
+    <button type="submit" class="app-btn app-btn--secondary app-btn--block">Add as faculty</button>
+  </form>
+  <p class="app-section-footer">Any Baby MO faculty member can add or remove faculty. They must have signed in once, or been added above.</p></section>`;
+}
+
+function memberControls(actor, m) {
+  if (m.id === actor.id) return '<p class="app-small app-muted">This is you.</p>';
+  const tagButtons = ['journalclub', 'babymo-faculty'].map((t) => {
+    const has = m.tags.includes(t);
+    return form(has ? 'tag-off' : 'tag-on', { id: m.id, tag: t }, `${has ? 'Remove' : 'Give'} ${esc(TAG_LABEL[t])}`);
+  }).join('');
+  return `<form method="post" action="/people" class="id-level">
+      <input type="hidden" name="do" value="level"><input type="hidden" name="id" value="${m.id}">
+      <label class="app-field"><span class="app-field-label">Level</span>
+      <select class="app-input" name="level">${levelOptions(LEVELS, m.level)}</select></label>
+      <button type="submit" class="app-btn app-btn--secondary app-btn--small">Save level</button></form>
+    <div class="id-buttons">${form('admin', { id: m.id, on: m.admin ? '0' : '1' }, m.admin ? 'Remove admin' : 'Make admin')}${tagButtons}</div>
+    <details class="id-remove"><summary>Remove from anantf…</summary>
+      <p class="app-small">They lose access at once and are signed out everywhere. The record stays in the log.</p>
+      ${form('remove', { id: m.id }, `Remove ${esc(m.name || m.email)}`, 'app-btn app-btn--danger app-btn--small')}</details>`;
+}
+
+function everyoneSection(actor, list) {
+  const rows = list.map((m) => `<li class="id-member"><details><summary class="app-row id-row"><span class="app-row-body">
+      <span class="app-row-title">${who(m)}</span>
+      <span class="app-row-sub">${badges(m)}${m.inviter ? ` · added by ${esc(m.inviter)}` : ''}${m.sub ? '' : ' · not signed in yet'}</span>
+    </span></summary><div class="id-controls">${memberControls(actor, m)}</div></details></li>`).join('');
+  return `<section class="app-section"><h2 class="app-section-header">Everyone (${list.length})</h2>
+    <ul class="app-list">${rows}</ul>
+    <p class="app-section-footer">Admins only. Tap a person to change their level, admin or tags, or to remove them.</p></section>`;
+}
+
+const signInLink = (cfg) => `${cfg.self}/signin?return=${encodeURIComponent(`${cfg.self}/people`)}`;
+
+export async function peoplePage(env, cfg, actor, { notice = '', error = '', added = null, setCookie = null, status = 200 } = {}) {
+  const cookies = setCookie ? [setCookie] : [];
+  if (!actor) {
+    return page('People', `<p class="app-text">Sign in to add colleagues.</p>
+      <p><a class="app-btn app-btn--primary" href="${esc(signInLink(cfg))}">Sign in with Google</a></p>`, { cookies, status });
+  }
+  let body = '';
+  if (error) body += `<p class="id-note id-note--bad" role="alert">${esc(error)}</p>`;
+  if (notice) body += `<p class="id-note id-note--ok" role="status">${esc(notice)}</p>`;
+  body += `<p class="app-text app-muted">Signed in as ${esc(actor.name || actor.email)} · ${esc(LEVEL_LABEL[actor.level])}${actor.admin ? ' · admin' : ''}</p>`;
+  const member = actor.admin || actor.rank >= 1;
+  const faculty = canGiveTag(actor, 'babymo-faculty');
+  if (!member && !faculty) {
+    body += `<p class="app-text">You are signed in but not yet a member. Ask a colleague who is a member to add
+      <b>${esc(actor.email)}</b> on this page.</p>`;
+  }
+  if (member) {
+    if (added) body += messageCard(actor, added);
+    body += addSection(actor);
+    body += invitesSection(await myInvites(env.DB, actor));
+  }
+  if (faculty) body += babymoSection(await withTag(env.DB, 'babymo-faculty'));
+  if (actor.admin) body += everyoneSection(actor, await everyone(env.DB));
+  body += `<p class="app-small"><a href="/">Sign-in page</a> · <a href="${GUIDES}">Guides</a> · <a href="https://anantf.com/privacy">Privacy</a></p>`;
+  return page('People', body, { cookies, status, wide: !!actor.admin });
+}
+
+export async function peoplePost(request, env, cfg, actor) {
+  if (!actor) return redirect(signInLink(cfg), { status: 303 });
+  const type = request.headers.get('Content-Type') || '';
+  const f = type.startsWith('application/x-www-form-urlencoded') || type.startsWith('multipart/form-data')
+    ? await request.formData().catch(() => null) : null;
+  const get = (k) => (f && typeof f.get(k) === 'string' ? f.get(k) : '');
+  const action = get('do');
+  let out;
+  let ok;
+  switch (action) {
+    case 'invite': {
+      out = await invite(env.DB, actor, { email: get('email'), level: get('level') });
+      if (!out.error) return redirect(`${cfg.self}/people?added=${out.member.id}`, { status: 303 });
+      break;
+    }
+    case 'undo': out = await undoInvite(env.DB, actor, get('id')); ok = 'undone'; break;
+    case 'level': out = await setLevel(env.DB, actor, get('id'), get('level')); ok = 'level'; break;
+    case 'admin': out = await setAdmin(env.DB, actor, get('id'), get('on') === '1'); ok = 'admin'; break;
+    case 'remove': out = await removeMember(env.DB, actor, get('id')); ok = 'removed'; break;
+    case 'tag-on': case 'tag-off':
+      out = await setTag(env.DB, actor, get('id'), get('tag'), action === 'tag-on'); ok = 'tag'; break;
+    case 'tag-on-email': {
+      const m = await memberByEmail(env.DB, get('email'));
+      out = m ? await setTag(env.DB, actor, m.id, get('tag'), true) : { error: 'No member with that email: add them first, or ask them to sign in once.' };
+      ok = 'tag';
+      break;
+    }
+    default: out = { error: 'Unknown action.' };
+  }
+  if (out.error) return peoplePage(env, cfg, actor, { error: out.error, status: 400 });
+  return redirect(`${cfg.self}/people?ok=${ok}`, { status: 303 });
+}
+
+// GET /people: the ?added= card is shown only to the member who made that invite.
+export async function peopleGet(env, cfg, actor, url, setCookie) {
+  const k = url.searchParams.get('ok');
+  const notice = k && Object.hasOwn(OK, k) ? OK[k] : '';
+  let added = null;
+  const id = Number(url.searchParams.get('added'));
+  if (actor && Number.isSafeInteger(id) && id > 0) {
+    const row = await env.DB.prepare('SELECT id, email, level FROM members WHERE id = ? AND invited_by = ? AND removed IS NULL')
+      .bind(id, actor.id).first();
+    if (row) added = row;
+  }
+  return peoplePage(env, cfg, actor, { notice, added, setCookie });
+}

@@ -2,13 +2,15 @@
 
 ## Now
 - 6 Dec 2026: the sign-in service runs at https://id.anantf.com: Google sign-in, members and sessions in D1,
-  `session()` over the service binding, `/me`, sign-out, test-door bots. Members are added by script for now.
+  `session()` over the service binding, `/me`, sign-out, test-door bots.
+- 6 Dec 2026: People page at https://id.anantf.com/people: add a colleague, my invites, Baby MO faculty, admins'
+  list (level, admin, tags, remove). NTF kit looks.
 
 ## Waiting on the owners
 - Nothing recorded here yet.
 
 ## Next
-1. People page: add a colleague at your level or below, invites, admins manage everyone.
+1. Other apps ask `ntf-id` over the binding (guides, SAQ marker, then the Firebase bridges).
 
 ## Recently done
 - 6 Dec 2026: repo created and filled from the template.
