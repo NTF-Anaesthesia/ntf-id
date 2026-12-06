@@ -13,8 +13,17 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   deploy a throwaway Worker with `"services": [{ "binding": "ID", "service": "ntf-id" }]` that answers
   `Response.json(await env.ID.session(request.headers.get('Cookie')))`, pass its address as the second argument,
   then delete it (`wrangler delete --name <it>`).
-- Until the People page exists, members are added with `tools/seed-member.mjs` (prints SQL for
-  `wrangler d1 execute ntf-id --remote --command ...`). Never commit the emails used.
+- Members add each other on https://id.anantf.com/people (rules in `src/people.js`, page in `src/peoplePage.js`):
+  invite at your own level or below (admins: any); a live `none` row is raised, a removed row is never revived (one
+  live row per email); an invite can be undone only by its maker and only until the colleague signs in after it
+  (a fresh row is marked removed, a raised row goes back to `none`); level, admin and removal are admin-only and never
+  on yourself; removal deletes the member's sessions and tags at once; Journal club tag by admins, Baby MO faculty by
+  any holder or an admin. Every change is a row in `audit`. No mail is sent: the inviter copies a WhatsApp message.
+  `tools/seed-member.mjs` stays for bootstrapping an admin. Never commit the emails used.
+- Looks: the NTF kit `https://design.anantf.com/v1/app.css` (the only outside load: the CSP allows its styles, fonts
+  and images; no outside script). `<html class="app">` is needed for the kit's box-sizing rule.
+- HTML answers carry `Cache-Control: no-store, no-transform`; `no-transform` keeps the zone's automatic Web Analytics
+  beacon out of these pages (the CSP would block it and log a console error).
 - The ID token is checked with WebCrypto, not a library: no `npm install` is needed to build or deploy (the deploy
   workflow runs `wrangler deploy` straight from the checkout). Google's keys are cached for an hour and fetched again
   when an unknown key id turns up.

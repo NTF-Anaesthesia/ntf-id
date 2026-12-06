@@ -10,6 +10,7 @@ import {
   asset, CLEAR_FLOW, clearSessionCookie, cookieHeaderOf, esc, FLOW_COOKIE, flowCookie, inAppBrowser, json, page,
   parseCookies, redirect, safeReturn, sameOrigin, SESSION_COOKIE, sessionCookie,
 } from './http.js';
+import { peopleGet, peoplePost } from './peoplePage.js';
 import { APP_CSS, APP_JS } from './ui.js';
 
 const LEVEL_NAMES = { none: 'Signed in, not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant' };
@@ -39,6 +40,7 @@ const ROUTES = {
   '/callback': { GET: callback },
   '/signout': { GET: signoutPage, POST: signout },
   '/me': { GET: me, OPTIONS: mePreflight },
+  '/people': { GET: people, POST: people },
   '/test/session': { POST: testSession },
   '/app.js': { GET: () => asset(APP_JS, 'text/javascript') },
   '/app.css': { GET: () => asset(APP_CSS, 'text/css') },
@@ -100,11 +102,12 @@ async function home(request, env, url, cfg) {
   if (who) {
     body = `${notice}<p class="ok">Signed in as <b>${esc(who.name || who.email)}</b> (${esc(who.email)}).</p>
       <p>Level: ${esc(LEVEL_NAMES[who.level] || who.level)}${who.admin ? ' · admin' : ''}</p>
-      ${who.level === 'none' ? '<p>Ask a member to add your Google email to see the members-only pages.</p>' : ''}
-      <form method="post" action="/signout"><button type="submit">Sign out</button></form>`;
+      ${who.level === 'none' && !who.admin ? '<p>Ask a member to add your Google email to see the members-only pages.</p>' : ''}
+      ${who.rank >= 1 || who.admin || who.tags.includes('babymo-faculty') ? '<p><a class="app-btn app-btn--secondary" href="/people">People: add a colleague</a></p>' : ''}
+      <form method="post" action="/signout"><button type="submit" class="app-btn app-btn--outline">Sign out</button></form>`;
   } else {
     body = `${notice}<p>One sign-in for the anantf.com members' pages.</p>
-      <p><a class="btn" href="/signin">Sign in with Google</a></p>`;
+      <p><a class="app-btn app-btn--primary" href="/signin">Sign in with Google</a></p>`;
   }
   body += `<p class="small">Signing in keeps your name and Google email so members' pages know you.
     <a href="https://anantf.com/privacy">Privacy</a></p>`;
@@ -120,7 +123,7 @@ function signin(request, env, url, cfg) {
     return page('Open in your browser', `
       <p>Google does not allow sign-in inside this app's built-in browser.</p>
       <p>Open this page in Chrome or Safari: tap the menu and choose "Open in browser", or copy the link.</p>
-      <p><button type="button" id="copy" data-link="${esc(link)}">Copy link</button></p>
+      <p><button type="button" class="app-btn app-btn--primary" id="copy" data-link="${esc(link)}">Copy link</button></p>
       <p class="small"><a href="/signin?force=1&amp;return=${esc(encodeURIComponent(ret))}">Try here anyway</a></p>`);
   }
   const state = randomToken();
@@ -164,7 +167,7 @@ function signoutPage(request, env, url, cfg) {
   const ret = safeReturn(url.searchParams.get('return') || '', cfg.domain) || cfg.home;
   return page('Sign out', `<form method="post" action="/signout">
     <input type="hidden" name="return" value="${esc(ret)}">
-    <button type="submit">Sign out of anantf.com</button></form>`);
+    <button type="submit" class="app-btn app-btn--primary">Sign out of anantf.com</button></form>`);
 }
 
 async function signout(request, env, url, cfg) {
@@ -178,6 +181,14 @@ async function signout(request, env, url, cfg) {
   const member = await deleteSession(env.DB, token);
   if (member) await audit(env.DB, { actor: member, action: 'signout', target: member });
   return redirect(ret, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
+}
+
+// --- People page: invites, levels, tags (rules in people.js) ------------------------------
+
+async function people(request, env, url, cfg) {
+  const { who, setCookie } = await sessionAndCookie(env, request);
+  if (request.method === 'POST') return peoplePost(request, env, cfg, who);
+  return peopleGet(env, cfg, who, url, setCookie);
 }
 
 // --- /me: for static pages that only want to show the name ---------------------------------

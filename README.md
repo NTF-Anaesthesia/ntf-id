@@ -55,13 +55,15 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
 | `GET /signin?return=` | Starts the Google redirect. In-app browsers (WhatsApp, Telegram, ...) get "open in your browser" first. |
 | `GET /callback` | Google comes back here. |
 | `GET /signout?return=`, `POST /signout` | Sign out (the POST must come from this origin). |
+| `GET /people`, `POST /people` | People page: add a colleague (own level or below), my invites, Baby MO faculty, admins' list. |
 | `GET /me` | `{ signedIn, name, level, rank }` for static pages; CORS with credentials for the origins in `ME_ORIGINS` only. |
 | `POST /test/session` | Test door: bot sessions for scripted checks, with the `TEST_DOOR_SECRET` bearer. 404 when the secret is not set. |
 
 Every changing request is a POST checked with `Sec-Fetch-Site: same-origin` (or an exact `Origin` where a browser sends
-no such header). Every page carries a Content-Security-Policy with no inline script and loads nothing from elsewhere.
+no such header). Every page carries a Content-Security-Policy with no inline script; the only thing loaded from elsewhere is the NTF
+design kit's stylesheet and fonts (https://design.anantf.com/v1/).
 
 ## Data
 
 D1 database `ntf-id` (binding `DB`), schema in `migrations/`: `members`, `grants` (tags), `sessions` (only a
-SHA-256 hash of the cookie value is stored), `audit`.
+SHA-256 hash of the cookie value is stored), `audit` (every sign-in, invite, undo, level, admin, tag and removal).

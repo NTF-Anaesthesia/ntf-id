@@ -4,7 +4,10 @@ export const SESSION_COOKIE = '__Secure-ntf_sid';
 export const FLOW_COOKIE = '__Host-ntf_flow';
 export const FLOW_TTL_S = 600;
 
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+// The NTF design kit (stylesheet and its fonts) is the only thing loaded from elsewhere; no outside script, ever.
+export const KIT = 'https://design.anantf.com/v1/app.css';
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' https://design.anantf.com; " +
+  "font-src https://design.anantf.com; img-src 'self' https://design.anantf.com; connect-src 'self'; " +
   "form-action 'self' https://anantf.com https://*.anantf.com; frame-ancestors 'none'; base-uri 'none'";
 
 export function parseCookies(header) {
@@ -72,17 +75,19 @@ export function esc(s) {
 }
 
 const BASE_HEADERS = {
-  'Cache-Control': 'no-store',
+  // no-transform also stops the zone's automatic Web Analytics beacon being injected into these pages.
+  'Cache-Control': 'no-store, no-transform',
   'X-Robots-Tag': 'noindex',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 };
 
-export function page(title, body, { status = 200, cookies = [] } = {}) {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
-<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
-<body><main><h1>${esc(title)}</h1>${body}</main></body></html>`;
+export function page(title, body, { status = 200, cookies = [], wide = false } = {}) {
+  const html = `<!doctype html><html class="app" lang="en-GB" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light">
+<meta name="robots" content="noindex"><link rel="icon" href="https://design.anantf.com/v1/monogram.svg" type="image/svg+xml"><title>${esc(title)}</title>
+<link rel="stylesheet" href="${KIT}"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body class="app-body"><main class="app-main${wide ? ' id-wide' : ''}" id="main"><h1 class="app-large-title">${esc(title)}</h1>${body}</main></body></html>`;
   const h = new Headers({ ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP });
   for (const c of cookies) h.append('Set-Cookie', c);
   return new Response(html, { status, headers: h });
