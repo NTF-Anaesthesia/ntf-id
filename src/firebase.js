@@ -126,6 +126,14 @@ export async function createUser(sa, email, name) {
   return data.localId;
 }
 
+// Whether a Firebase user with this uid still exists.
+export async function userExists(sa, uid) {
+  const { data } = await call(sa, `${IDTK}/projects/${sa.project_id}/accounts:lookup`, {
+    method: 'POST', body: { localId: [String(uid)] },
+  });
+  return !!(data && data.users && data.users.length);
+}
+
 export async function uidFor(sa, email, name, { create = true } = {}) {
   const uid = await lookupUid(sa, email);
   if (uid || !create) return uid;
@@ -177,31 +185,32 @@ export async function firebaseToken(env, who, app, now = Date.now()) {
   if (!who.tags.includes(a.tag)) return { error: 'no-tag' };
   const sa = serviceAccount(env, app);
   if (!sa) return { error: 'not-configured' };
-  const uid = await uidFor(sa, who.email, who.name);
+  const g = env.DB ? await env.DB.prepare('SELECT row_pending, row_keys, fb_uid FROM grants WHERE member = ? AND tag = ?')
+    .bind(who.id, a.tag).first() : null;
+  // The Firebase user with this email; else the one this grant's token was made for before (the person's Google
+  // address changed since: keep their user, their app data and role, rather than make a second, empty one); else new.
+  let uid = await lookupUid(sa, who.email);
+  if (!uid && g && g.fb_uid && await userExists(sa, g.fb_uid)) uid = g.fb_uid;
+  if (!uid) uid = await createUser(sa, who.email, who.name);
+  if (g && g.fb_uid !== uid) {
+    await env.DB.prepare('UPDATE grants SET fb_uid = ? WHERE member = ? AND tag = ?').bind(uid, who.id, a.tag).run();
+  }
   // The row is written here only when the grant still waits for it (migrations/0003): a tag given before the
   // member's first sign-in (no proven email then), by hand, or while sync was off, or an address that changed since.
   // Once written it is not written again, so a removal made inside the app stays removed (the tag stays the source
   // of truth: taking it on the People page ends access for good). createDoc never overwrites, and nobody else is
-  // acting here, so a Baby MO row made at this point is always 'editor' (never 'admin').
-  if (syncOn(env, app) && env.DB && await rowPending(env.DB, who.id, a.tag)) {
-    await writeRow(sa, a, { ...who, signedIn: true }, uid, now, { asAdmin: false });
+  // acting here, so a Baby MO row made at this point is always 'editor' (never 'admin'). A Baby MO address already
+  // in row_keys was written when the tag was given (an invite not yet used): if that row is gone now, an app admin
+  // removed it, and it stays removed.
+  if (syncOn(env, app) && g && g.row_pending === 1) {
+    const email = String(who.email).toLowerCase();
+    const written = a.rowBy === 'email' && String(g.row_keys || '').split(',').includes(email);
+    if (!written) await writeRow(sa, a, { ...who, signedIn: true }, uid, now, { asAdmin: false });
     await env.DB.prepare('UPDATE grants SET row_pending = 0, row_keys = ? WHERE member = ? AND tag = ?')
-      .bind(a.rowBy === 'email' ? addKey(await rowKeys(env.DB, who.id, a.tag), String(who.email).toLowerCase()) : null,
-        who.id, a.tag).run();
+      .bind(a.rowBy === 'email' ? addKey(g.row_keys, email) : null, who.id, a.tag).run();
   }
   return { token: await customToken(sa, uid, now), uid, email: who.email, expiresIn: TOKEN_TTL_S };
 }
-
-async function rowPending(db, member, tag) {
-  const g = await db.prepare('SELECT row_pending FROM grants WHERE member = ? AND tag = ?').bind(member, tag).first();
-  return !!g && g.row_pending === 1;
-}
-
-async function rowKeys(db, member, tag) {
-  const g = await db.prepare('SELECT row_keys FROM grants WHERE member = ? AND tag = ?').bind(member, tag).first();
-  return g ? g.row_keys : null;
-}
-
 
 // Baby MO 'admin' only when an ntf-id admin gives the tag to another ntf-id admin; anyone else gets 'editor'.
 async function writeRow(sa, a, member, uid, now, { asAdmin = false } = {}) {
@@ -223,7 +232,9 @@ export function syncOn(env, app) {
 // admin. Returns { done, pending, key } | { skipped: reason }; throws when Firebase answers with an error.
 // pending: the row should be checked again at the member's next token call (their address may still change);
 // key: the Baby MO row address written now.
-export async function syncTag(env, app, member, on, { actorAdmin = false, now = Date.now() } = {}) {
+// check: for a removal, do the reads and the refusals only, delete nothing (so every app can refuse before any app
+// row is deleted).
+export async function syncTag(env, app, member, on, { actorAdmin = false, now = Date.now(), check = false } = {}) {
   const a = APPS[app];
   if (!a) return { skipped: 'unknown-app' };
   if (!syncOn(env, app)) return { skipped: 'sync-off' };
@@ -247,7 +258,15 @@ export async function syncTag(env, app, member, on, { actorAdmin = false, now = 
     if (!found.length) return { done: 'none' };
     // Only an ntf-id admin may take away a Baby MO admin's row (in the app, editors cannot remove members).
     if (found.some(([, r]) => r.role === 'admin') && !actorAdmin) return { skipped: 'app-admin' };
-    for (const [k] of found) await deleteDoc(sa, `members/${k}`);
+    if (check) return { done: 'checked' };
+    const gone = [];
+    try {
+      for (const [k] of found) { await deleteDoc(sa, `members/${k}`); gone.push(k); }
+    } catch (e) {
+      // One of two addresses went: say so, so the page does not claim nothing changed.
+      if (gone.length) e.partial = true;
+      throw e;
+    }
     return { done: `deleted (${found.map(([, r]) => r.role || 'no role').join(', ')})` };
   }
   // Journal club: members/<uid> = { email, name, role, inviteId, joinedAt }, keyed by the Firebase user.
@@ -264,6 +283,7 @@ export async function syncTag(env, app, member, on, { actorAdmin = false, now = 
   // A Journal club admin's row is never deleted from here: only the app can make them a plain member again, and a
   // row given back later would be a plain member's (the admin role would be lost).
   if (row.role === 'admin') return { skipped: 'app-admin-jc' };
+  if (check) return { done: 'checked', uid };
   await deleteDoc(sa, `members/${uid}`);
   return { done: `deleted (${row.role || 'no role'})`, uid };
 }

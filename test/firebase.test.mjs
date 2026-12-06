@@ -50,7 +50,7 @@ function fakeGoogle() {
       const users = (g.users[m[1]] ||= []);
       const body = JSON.parse(init.body);
       if (m[2]) {
-        const found = users.filter((u) => body.email.includes(u.email));
+        const found = users.filter((u) => (body.email || []).includes(u.email) || (body.localId || []).includes(u.localId));
         return Response.json(found.length ? { users: found } : {});
       }
       const u = { localId: `uid-${++g.n}`, email: body.email, emailVerified: body.emailVerified, displayName: body.displayName };
@@ -212,7 +212,7 @@ test('Baby MO tag: a faculty member cannot take it from an admin, nor delete a B
   assert.match(await res.text(), /Only an admin can take Baby MO faculty from an admin/);
   res = await post(fac.cookie, { do: 'tag-off', id: String(old.id), tag: 'babymo-faculty' });
   assert.equal(res.status, 400);
-  assert.match(await res.text(), /Nothing changed: the Baby MO faculty \(an app admin/);
+  assert.match(await res.text(), /They are a Baby MO admin: only an anantf admin can take Baby MO faculty from them/);
   assert.equal(row(g, 'mo-test', 'members/olga@example.com').role, 'admin');
   assert.equal(raw("SELECT count(*) n FROM grants WHERE member = ?", old.id).n, 1, 'tag left as it was');
   assert.equal(raw("SELECT count(*) n FROM audit WHERE action = 'firebase-row-failed' AND detail = 'babymo off: app-admin'").n, 1);
@@ -379,7 +379,7 @@ test('nobody takes a tag from themselves, even with a hand-made POST', async () 
   assert.equal(raw('SELECT count(*) n FROM grants').n, 2);
 });
 
-test('one app fails while removing a member with both tags: the page says what was already done', async () => {
+test('one app cannot be reached while removing a member with both tags: nothing is deleted anywhere', async () => {
   const adm = await member('ada@example.com', 'consultant', { admin: true });
   const jo = await member('jo@example.com', 'resident');
   await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
@@ -391,12 +391,31 @@ test('one app fails while removing a member with both tags: the page says what w
     return real(input, init);
   };
   const res = await post(adm.cookie, { do: 'remove', id: String(jo.id) });
+  globalThis.fetch = real;
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /Nothing changed: the Journal club app could not be reached/);
+  assert.ok(row(g, 'mo-test', 'members/jo@example.com'), 'Baby MO row kept');
+  assert.equal(raw('SELECT count(*) n FROM grants WHERE member = ?', jo.id).n, 2);
+});
+
+test('one app fails at the delete itself (after the check): the page says what was already done', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident');
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'babymo-faculty' });
+  await post(adm.cookie, { do: 'tag-on', id: String(jo.id), tag: 'journalclub' });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(typeof input === 'string' ? input : input.url);
+    if (u.includes('/projects/jc-test/') && init.method === 'DELETE') return new Response('down', { status: 503 });
+    return real(input, init);
+  };
+  const res = await post(adm.cookie, { do: 'remove', id: String(jo.id) });
+  globalThis.fetch = real;
   assert.equal(res.status, 400);
   const html = await res.text();
   assert.match(html, /Baby MO row was removed/);
   assert.match(html, /Journal club app could not be updated/);
   assert.doesNotMatch(html, /Nothing changed/);
-  globalThis.fetch = real;
 });
 
 test('every Google call carries a time limit', async () => {
@@ -423,4 +442,105 @@ test('a member whose Google address changes gets their Baby MO row under the new
   assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'babymo-faculty' })).status, 303);
   assert.equal(row(g, 'mo-test', 'members/jo.new@example.com'), null);
   assert.equal(row(g, 'mo-test', 'members/jo@example.com'), null);
+});
+
+// --- sign-in review, round 3 (7 Dec 2026) ---------------------------------------------------------
+
+test('a refused Remove (a Journal club admin who is also Baby MO faculty) deletes no row in either app', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const cy = await member('cy@example.com', 'consultant', { tags: ['babymo-faculty', 'journalclub'] });
+  g.users['jc-test'] = [{ localId: 'u-cy', email: 'cy@example.com' }];
+  g.docs['jc-test'] = { 'members/u-cy': { role: { stringValue: 'admin' }, email: { stringValue: 'cy@example.com' } } };
+  g.docs['mo-test'] = { 'members/cy@example.com': { role: { stringValue: 'admin' } } };
+  const res = await post(adm.cookie, { do: 'remove', id: String(cy.id) });
+  assert.equal(res.status, 400);
+  const html = await res.text();
+  assert.match(html, /Journal club admin/);
+  assert.doesNotMatch(html, /already/);
+  assert.equal(row(g, 'mo-test', 'members/cy@example.com').role, 'admin', 'Baby MO admin row kept');
+  assert.ok(row(g, 'jc-test', 'members/u-cy'));
+  assert.equal(raw('SELECT count(*) n FROM grants WHERE member = ?', cy.id).n, 2);
+  assert.equal(raw('SELECT removed FROM members WHERE id = ?', cy.id).removed, null);
+});
+
+test('a faculty member taking the tag from a Baby MO app admin: a clear refusal, nothing deleted, refusal audited', async () => {
+  const fay = await member('fay@example.com', 'consultant', { tags: ['babymo-faculty'] });
+  const olga = await member('olga@example.com', 'consultant', { tags: ['babymo-faculty'] });
+  g.docs['mo-test'] = { 'members/olga@example.com': { role: { stringValue: 'admin' } } };
+  const html = await (await post(fay.cookie, { do: 'tag-off', id: String(olga.id), tag: 'babymo-faculty' })).text();
+  assert.match(html, /Baby MO admin: only an anantf admin/);
+  assert.doesNotMatch(html, /Try again in a minute/);
+  assert.ok(row(g, 'mo-test', 'members/olga@example.com'));
+});
+
+test('Baby MO tag-off fails after the first of two addresses went: the page does not say nothing changed', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const jo = await member('jo@example.com', 'resident', { tags: ['babymo-faculty'] });
+  db.raw.prepare("UPDATE grants SET row_keys = 'jo@example.com,jo.old@example.com' WHERE member = ?").run(jo.id);
+  g.docs['mo-test'] = { 'members/jo@example.com': { role: { stringValue: 'editor' } }, 'members/jo.old@example.com': { role: { stringValue: 'editor' } } };
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(typeof input === 'string' ? input : input.url);
+    if (init.method === 'DELETE' && u.includes('jo.old')) return new Response('down', { status: 503 });
+    return real(input, init);
+  };
+  const res = await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'babymo-faculty' });
+  globalThis.fetch = real;
+  assert.equal(res.status, 400);
+  const html = await res.text();
+  assert.doesNotMatch(html, /Nothing changed/);
+  assert.match(html, /partly removed/);
+  assert.equal(raw('SELECT count(*) n FROM grants WHERE member = ?', jo.id).n, 1, 'tag kept: pressing again finishes it');
+  assert.equal((await post(adm.cookie, { do: 'tag-off', id: String(jo.id), tag: 'babymo-faculty' })).status, 303);
+  assert.equal(row(g, 'mo-test', 'members/jo.old@example.com'), null);
+});
+
+test('Baby MO tag on an unused invite: a row an app admin removes before their first sign-in is not written back', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  db.raw.prepare("INSERT INTO members (email, level, invited_by, invited_at, created) VALUES ('kim@example.com', 'resident', ?, 5, 5)").run(adm.id);
+  const kid = raw("SELECT id FROM members WHERE email = 'kim@example.com'").id;
+  assert.equal((await post(adm.cookie, { do: 'tag-on', id: String(kid), tag: 'babymo-faculty' })).status, 303);
+  assert.ok(row(g, 'mo-test', 'members/kim@example.com'));
+  delete g.docs['mo-test']['members/kim@example.com'];
+  const { memberForSignIn } = await import('../src/store.js');
+  await memberForSignIn(db, { sub: 'g-kim', email: 'kim@example.com', name: 'Kim' });
+  const cookie = `__Secure-ntf_sid=${await createSession(db, kid)}`;
+  assert.ok((await firebaseToken(env, await session(env, cookie), 'babymo')).token);
+  assert.equal(row(g, 'mo-test', 'members/kim@example.com'), null, 'removal inside Baby MO stays');
+  assert.equal(raw('SELECT row_pending p FROM grants WHERE member = ?', kid).p, 0);
+});
+
+test('a Gmail-form bind sets row_pending again, so the row for the address Google proves is written', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  db.raw.prepare("INSERT INTO members (email, level, invited_by, invited_at, created) VALUES ('jane.doe@gmail.com', 'resident', ?, 5, 5)").run(adm.id);
+  const jid = raw("SELECT id FROM members WHERE email = 'jane.doe@gmail.com'").id;
+  await post(adm.cookie, { do: 'tag-on', id: String(jid), tag: 'babymo-faculty' });
+  db.raw.prepare('UPDATE grants SET row_pending = 0 WHERE member = ?').run(jid);
+  const { memberForSignIn } = await import('../src/store.js');
+  await memberForSignIn(db, { sub: 'g-jane', email: 'janedoe@gmail.com', name: 'Jane' });
+  assert.equal(raw('SELECT row_pending p FROM grants WHERE member = ?', jid).p, 1);
+  const cookie = `__Secure-ntf_sid=${await createSession(db, jid)}`;
+  await firebaseToken(env, await session(env, cookie), 'babymo');
+  assert.equal(row(g, 'mo-test', 'members/janedoe@gmail.com').role, 'editor');
+});
+
+test('a member whose Google address changes keeps the same Firebase user in both apps (no second, empty user)', async () => {
+  const jo = await member('jo@example.com', 'resident', { name: 'Jo', tags: ['journalclub', 'babymo-faculty'] });
+  g.users['jc-test'] = [{ localId: 'u-jo', email: 'jo@example.com' }];
+  g.users['mo-test'] = [{ localId: 'm-jo', email: 'jo@example.com' }];
+  g.docs['jc-test'] = { 'members/u-jo': { role: { stringValue: 'member' }, email: { stringValue: 'jo@example.com' } } };
+  g.docs['mo-test'] = { 'members/jo@example.com': { role: { stringValue: 'admin' } } };
+  assert.equal((await firebaseToken(env, await jo.who(), 'journalclub')).uid, 'u-jo');
+  assert.equal((await firebaseToken(env, await jo.who(), 'babymo')).uid, 'm-jo');
+  assert.equal(raw("SELECT fb_uid u FROM grants WHERE member = ? AND tag = 'journalclub'", jo.id).u, 'u-jo');
+  const { memberForSignIn } = await import('../src/store.js');
+  await memberForSignIn(db, { sub: 'sub-jo@example.com', email: 'jo.new@example.com', name: 'Jo' });
+  assert.equal((await firebaseToken(env, await jo.who(), 'journalclub')).uid, 'u-jo');
+  assert.equal((await firebaseToken(env, await jo.who(), 'babymo')).uid, 'm-jo');
+  assert.equal(g.users['jc-test'].length, 1, 'no second Journal club user');
+  assert.equal(g.users['mo-test'].length, 1, 'no second Baby MO user');
+  assert.equal(row(g, 'mo-test', 'members/jo@example.com').role, 'admin', 'Baby MO admin row untouched');
+  // a stored uid whose user is gone is not used
+  g.users['jc-test'] = [];
+  assert.notEqual((await firebaseToken(env, await jo.who(), 'journalclub')).uid, 'u-jo');
 });

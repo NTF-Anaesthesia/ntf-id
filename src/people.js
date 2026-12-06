@@ -281,7 +281,12 @@ export async function myInvites(db, actor) {
      ORDER BY m.invited_at DESC LIMIT 200`,
   ).bind(actor.id).all();
   const out = [];
-  for (const r of results) out.push({ ...listShape(r), used: await inviteUsed(db, r) });
+  for (const r of results) {
+    const used = await inviteUsed(db, r);
+    // raised: they had signed in before this invite (a "none" row raised); changed: an admin has changed them since,
+    // so Undo would be refused.
+    out.push({ ...listShape(r), used, raised: r.created !== r.invited_at, changed: !used && await changedByAdmin(db, r) });
+  }
   return out;
 }
 
