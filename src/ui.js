@@ -1,21 +1,49 @@
 // The one script and stylesheet the Worker serves (CSP: script-src 'self', no inline script).
 // Looks come from the NTF design kit (https://design.anantf.com/v1/app.css); this sheet only adds what the kit lacks.
 
-export const APP_JS = `document.addEventListener('click', (e) => {
-  const b = e.target.closest('#copy, [data-copy-from]');
-  if (!b) return;
-  const from = b.dataset.copyFrom && document.getElementById(b.dataset.copyFrom);
-  const text = from ? from.value : b.dataset.link;
-  const label = b.textContent;
-  navigator.clipboard.writeText(text).then(() => {
-    b.textContent = 'Copied';
-    setTimeout(() => { b.textContent = label; }, 2000);
-  }, () => {
-    if (from) { from.focus(); from.select(); } else { b.textContent = text; }
+// Copy buttons: the clipboard is used only where it exists and agrees (checked, and its call wrapped in try/catch);
+// in an app's built-in browser it is often missing or refused, so the text is then selected and the button says
+// "Press and hold to copy". A read-only box marked data-select selects itself when tapped. Buttons marked
+// data-needs-script start hidden, so a page with script blocked shows only what works there.
+export const APP_JS = `(() => {
+  const selectAll = (el) => {
+    el.focus();
+    el.select();
+    try { el.setSelectionRange(0, el.value.length); } catch (err) { /* not a text box */ }
+  };
+  document.addEventListener('focusin', (e) => {
+    if (e.target.matches && e.target.matches('[data-select]')) selectAll(e.target);
   });
-});`;
+  document.addEventListener('click', (e) => {
+    const sel = e.target.closest('[data-select]');
+    if (sel) { selectAll(sel); return; }
+    const b = e.target.closest('#copy, [data-copy-from]');
+    if (!b) return;
+    const from = b.dataset.copyFrom && document.getElementById(b.dataset.copyFrom);
+    const text = from ? from.value : b.dataset.link;
+    if (!b.dataset.label) b.dataset.label = b.textContent;
+    const fallback = () => {
+      if (from) selectAll(from);
+      b.textContent = 'Press and hold to copy';
+    };
+    let copying = null;
+    try {
+      const cb = navigator.clipboard;
+      if (cb && typeof cb.writeText === 'function') copying = cb.writeText(text);
+    } catch (err) {
+      copying = null;
+    }
+    if (!copying || typeof copying.then !== 'function') { fallback(); return; }
+    copying.then(() => {
+      b.textContent = 'Copied';
+      setTimeout(() => { b.textContent = b.dataset.label; }, 2000);
+    }, fallback);
+  });
+  for (const el of document.querySelectorAll('[data-needs-script]')) el.hidden = false;
+})();`;
 
-export const APP_CSS = `.app-main{max-width:36rem;margin:0 auto}
+export const APP_CSS = `[hidden]{display:none!important}
+.app-main{max-width:36rem;margin:0 auto}
 .app-main.id-wide{max-width:48rem}
 .ok{color:var(--app-ok)}.no{color:var(--app-bad)}
 .small{font-size:var(--app-t-footnote);color:var(--app-muted)}

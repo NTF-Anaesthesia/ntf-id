@@ -7,7 +7,7 @@ import {
   randomToken, SESSION_TTL_MS,
 } from './store.js';
 import {
-  asset, CLEAR_FLOW, clearSessionCookie, cookieHeaderOf, esc, FLOW_COOKIE, flowCookie, inAppBrowser, json, page,
+  asset, CLEAR_FLOW, clearSessionCookie, cookieHeaderOf, esc, FLOW_COOKIE, flowCookie, inAppKind, json, page,
   parseCookies, redirect, safeReturn, sameOrigin, SESSION_COOKIE, sessionCookie,
 } from './http.js';
 import { peopleGet, peoplePost } from './peoplePage.js';
@@ -153,6 +153,7 @@ async function home(request, env, url, cfg) {
   } else {
     body = `${notice}<p>One sign-in for the anantf.com members' pages.</p>
       <p><a class="app-btn app-btn--primary" href="${esc(signinHref)}">${why ? 'Try again' : 'Sign in with Google'}</a></p>
+      <p class="small">On a shared computer, tap Sign out when you finish: you stay signed in on this device until you tap Sign out. Sign out of Google too if you used your own Google account.</p>
       ${ret ? `<p><a href="${esc(ret)}">Back to the page you came from</a></p>` : ''}`;
   }
   body += `<p class="small">Signing in keeps your name and Google email so members' pages know you.
@@ -164,19 +165,32 @@ function signin(request, env, url, cfg) {
   const raw = url.searchParams.get('return');
   const ret = raw ? safeReturn(raw, cfg.domain) : cfg.home;
   if (!ret) return page('Refused', '<p>That return address is not an anantf.com page.</p>', { status: 400 });
-  if (inAppBrowser(request.headers.get('User-Agent')) && url.searchParams.get('force') !== '1') {
-    const link = `${cfg.self}/signin?return=${encodeURIComponent(ret)}`;
-    return page('Open in your browser', `
-      <p>Google does not allow sign-in inside this app's built-in browser.</p>
-      <p>Open this page in Chrome or Safari: tap the menu and choose "Open in browser", or copy the link.</p>
-      <p><button type="button" class="app-btn app-btn--primary" id="copy" data-link="${esc(link)}">Copy link</button></p>
-      <p class="small"><a href="/signin?force=1&amp;return=${esc(encodeURIComponent(ret))}">Try here anyway</a></p>`);
-  }
+  const kind = inAppKind(request.headers.get('User-Agent'));
+  if (kind && url.searchParams.get('force') !== '1') return openInBrowser(kind, cfg, ret);
   const state = randomToken();
   const nonce = randomToken();
   const flow = `${state}.${nonce}.${b64url(new TextEncoder().encode(ret))}`;
   return redirect(authUrl({ clientId: env.GOOGLE_CLIENT_ID, redirectUri: env.REDIRECT_URI, state, nonce }),
     { cookies: [flowCookie(flow)] });
+}
+
+// "Open in your browser": the link is in a read-only box (visible and selectable with script blocked); Copy link
+// copies it where the clipboard works and otherwise selects it (src/ui.js). A guess ('guess' from inAppKind) may be
+// Safari or a home-screen app after all, so "Continue here anyway" comes first and costs one tap.
+function openInBrowser(kind, cfg, ret) {
+  const link = `${cfg.self}/signin?return=${encodeURIComponent(ret)}`;
+  const anyway = `/signin?force=1&return=${encodeURIComponent(ret)}`;
+  const lead = kind === 'guess'
+    ? `<p>This looks like an app's built-in browser, where Google does not allow sign-in.</p>
+      <p class="small">Is this Safari, or an app on your home screen? Then sign in here:</p>
+      <p><a class="id-tap" href="${esc(anyway)}">Continue here anyway</a></p>`
+    : '<p>Google does not allow sign-in inside this app\'s built-in browser.</p>';
+  return page('Open in your browser', `${lead}
+      <p>Open this page in Chrome or Safari: tap the menu and choose "Open in browser", or copy the link.</p>
+      <label class="app-field"><span class="app-field-label">Link to this page</span>
+        <input class="app-input" type="text" id="link" readonly data-select value="${esc(link)}"></label>
+      <p><button type="button" class="app-btn app-btn--primary" id="copy" data-copy-from="link" hidden data-needs-script>Copy link</button></p>
+      ${kind === 'guess' ? '' : `<p class="small"><a href="${esc(anyway)}">Try here anyway</a></p>`}`);
 }
 
 // Back to the sign-in page with a short reason code and, when the flow cookie had one, the page to return to

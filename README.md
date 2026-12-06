@@ -65,7 +65,7 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
 | Route | What |
 | --- | --- |
 | `GET /` | Signed-in status, sign-in link or sign-out button. |
-| `GET /signin?return=` | Starts the Google redirect. In-app browsers (WhatsApp, Telegram, ...) get "open in your browser" first. |
+| `GET /signin?return=` | Starts the Google redirect. In-app browsers (WhatsApp, LinkedIn, iPhone web views, ...) get "open in your browser" first (`NOTES.md`). |
 | `GET /callback` | Google comes back here. |
 | `GET /signout?return=`, `POST /signout` | Sign out (the POST must come from this origin); `all=1` in the form ends every session of that member. |
 | `GET /people`, `POST /people` | People page: add a colleague (own level or below), my invites, Baby MO faculty, admins' list. |
