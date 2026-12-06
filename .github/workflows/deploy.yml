@@ -4,7 +4,7 @@ name: Deploy
 
 on:
   push:
-    branches: [main, beta]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -42,11 +42,14 @@ jobs:
         if: steps.gate.outputs.go == 'true'
         with:
           node-version: 22
+      # The unit tests run again here, so a merge whose checks failed never reaches the live sign-in.
+      - name: Unit tests
+        if: steps.gate.outputs.go == 'true'
+        run: node tools/check.mjs
       - name: Stamp service worker versions
         if: steps.gate.outputs.go == 'true'
         run: if [ -f tools/stamp-versions.mjs ]; then node tools/stamp-versions.mjs; fi
       - name: Deploy
         if: steps.gate.outputs.go == 'true'
         run: |
-          if [ "$GITHUB_REF_NAME" = beta ]; then npx --yes wrangler@4 deploy --env beta
-          else npx --yes wrangler@4 deploy; fi
+          npx --yes wrangler@4 deploy

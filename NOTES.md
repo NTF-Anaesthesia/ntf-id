@@ -36,8 +36,10 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   holds it. Removed rows are kept (for the log); a removed person who signs in again gets a fresh `none` row.
 - Test-door bots act only on test addresses: a bot may change, tag, invite or undo only rows and addresses ending
   `@example.com`, and its People page lists only those; people cannot change bots. So a leaked door secret cannot
-  change, plant or tag a real member (it still reads what a consultant admin can read: change the secret if it
-  leaks). The door also clears up to 100 run-out sessions per call.
+  change, plant or tag a real member, nor learn whether an address belongs to a member. It still reads what a
+  consultant admin can read, and in the other apps the consultant bot edits guide pages (on purpose: the guides
+  checks use it) and the admin bot opened the SAQ marker settings until exams refused bots there (7 Dec 2026). So
+  change the secret if it leaks (the steps are in the maintainers' private notes). The door also clears up to 100 run-out sessions per call.
 - Gmail addresses: dots, a `+tag` and `googlemail.com` mean nothing to Gmail, so an invite typed as
   `Jane.Doe+x@googlemail.com` matches the account `janedoe@gmail.com` (`gmailKey` in `src/store.js`). Used only as a
   fallback after the exact match, only for gmail.com and googlemail.com, and a sign-in binds only when exactly one
@@ -47,7 +49,10 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   sentence plus "Try again" back to the page the person came from; unknown codes show nothing, so a link cannot
   put made-up words on the page. The technical reason goes to the Worker log.
 - Sign out: `/signout` ends this device's session; the home page also offers "Sign out on every device" (`all=1`).
-  Neither signs anyone out of Baby MO or Journal club (Firebase keeps its own session); the sign-out page says so.
+  The cookie is cleared even when the database cannot be reached. In Baby MO and Journal club, a sign-in made
+  through anantf.com ends the next time the app is opened (each app checks on load); a sign-in made with the app's
+  own Google button or an MO login keeps going until Sign out inside the app; the sign-out page says so. A return
+  address of this service's own `/signin` ("Use another Google account" on a guides padlock) gets its own wording.
 - Accepted risk (review, 7 Dec 2026): the session cookie is `Domain=anantf.com`, so it is also sent to the hosts
   served by GitHub Pages (anantf.com, www, naps2026, edit). It is HttpOnly, so no page script can read it; GitHub
   already hosts those pages. Rule: never point an anantf.com subdomain at a host the maintainers do not run. Moving
@@ -57,14 +62,21 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
 - **Firebase bridge** (`src/firebase.js`, RPC `firebaseToken` in the README):
   - Each Firebase project (Baby MO's, Journal club's) has a service account `ntf-id-bridge` with a custom role
     `ntfIdBridge`: `firebaseauth.users.get` and `.create`, `datastore.entities.get`, `.create`, `.update`,
-    `.delete`, nothing else. Its JSON key is the Worker secret `FIREBASE_MO_SA` / `FIREBASE_JC_SA` (maintainers keep
+    `.delete`, nothing else. Those six are project-wide and Firestore security rules do not apply to a service
+    account, so the key can read, write and delete every document in that project and make users; it also signs
+    custom tokens, so whoever holds it can sign in to that app as any user. Treat a leaked key as a full breach of
+    that app: delete the key in the Cloud console and make a new one (steps in the maintainers' private notes). Its JSON key is the Worker secret `FIREBASE_MO_SA` / `FIREBASE_JC_SA` (maintainers keep
     copies in their secret store). No firebase-admin: the OAuth grant, custom tokens and REST calls use WebCrypto.
   - Checked live on both projects (6 Dec 2026): after `signInWithCustomToken` for an existing user, the ID token
     carries `email` and `email_verified: true` (from the user record) and `firebase.sign_in_provider: 'custom'`, so
     Baby MO's email-keyed rules and Journal club's `members/<uid>` rules work unchanged.
   - Sync is on for both apps since 7 Dec 2026 (`FIREBASE_SYNC: "babymo,journalclub"`). It acts only when a tag is
-    given or taken or a member is removed on the People page, and at a tag holder's own token call (create-if-absent);
-    there is no sweep, so switching it on changed no row by itself. Switch an app off by removing it from the var
+    given or taken or a member is removed on the People page, and at a tag holder's own token call while their
+    grant still waits for its row (`grants.row_pending`: a tag given before their first sign-in, by hand, or while
+    sync was off, or an address that changed since); once written, a row removed inside the app is not written
+    back, so an app-side removal lasts (until the tag is given again). There is no sweep, so switching it on
+    changed no row by itself. The tag stays the source of truth: to take access away for good, take the tag on the
+    People page. Switch an app off by removing it from the var
     and deploying. A Baby MO faculty member who takes the tag from another faculty member deletes that person's
     Baby MO editor row (same as removing them in Baby MO, which faculty could not do before); only an ntf-id admin
     can take a Baby MO admin row.
@@ -72,14 +84,20 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
     role: 'member', inviteId: 'ntf-id', joinedAt }`; giving `babymo-faculty` writes `members/<email>` = `{ role:
     'editor' (or 'admin' when an ntf-id admin gives it to another ntf-id admin), name }`; a row made at a token
     call is always 'editor'. An existing row is never overwritten. Taking the tag from a
-    holder, or removing the member, deletes the row; a Baby MO row with role `admin` only by an ntf-id admin. The
-    Firebase user and its data always stay.
+    holder, or removing the member, deletes the row (and any earlier Baby MO address ntf-id wrote for that grant,
+    `grants.row_keys`, e.g. an invite typed in another Gmail form); a Baby MO row with role `admin` only by an
+    ntf-id admin. A Journal club row with role `admin` is never deleted from here (taking the tag or removing the
+    member is refused until the app makes them a plain member), because a row given back would lose the role.
+    Nobody takes a tag from themselves. The audit row names the role of each row deleted. The Firebase user and its
+    data always stay.
   - Order: the Firebase write runs first, after the permission check; if it fails, nothing changes in ntf-id either
-    and the page says so, so the same button can be pressed again. Every outcome is an `audit` row (`firebase-row`,
+    and the page says so (naming any app row already changed), so the same button can be pressed again. Every call
+    to Google stops waiting after 8 s; a timed-out write may still have happened, and every write is safe to repeat.
+    If the database fails after the Firebase step, the page says to press the same button again. Every outcome is an `audit` row (`firebase-row`,
     `firebase-row-failed`).
   - A Firebase user is made (with a verified email) only for an email Google has proven: a live session, or a member
     who has signed in. A Journal club tag given to an unused invite waits; `firebaseToken` writes the row on the
-    person's first visit (it also re-makes any missing row for a tag holder).
+    person's first visit (only while the grant waits for it, see above).
   - Test: unit tests fake Google in memory (`test/firebase.test.mjs`). Live: deploy a throwaway Worker bound to
     `ntf-id` that answers `Response.json(await env.ID.firebaseToken(request.headers.get('Cookie'), app))`, give a
     test-door bot the tag with `wrangler d1 execute`, exchange the token at Identity Toolkit

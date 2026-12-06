@@ -53,8 +53,11 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
   `firebase-unavailable`. The calling Worker serves this on its own same-origin route and never caches it.
 - These methods exist only over the binding; they cannot be reached from the internet.
 - Sign-out: link to `https://id.anantf.com/signout?return=<page>` (a page with one button; the sign-out itself is a
-  same-origin POST that removes the session on the server and clears the cookie). It does not sign anyone out of a
-  Firebase app (Baby MO, Journal club): each keeps its own sign-in and its own Sign out button.
+  same-origin POST that removes the session on the server and clears the cookie). When its return address is this
+  service's own `/signin` (a "Use another Google account" link), the page says it signs out first and then opens
+  Google's account chooser. In Baby MO and Journal club, a sign-in made through anantf.com ends the next time the app
+  is opened; a sign-in made with the app's own Google button (or an MO login) needs Sign out inside the app.
+- `HEAD` is answered like `GET` with no body, on every route; other methods a route does not take get 405 with `Allow`.
 - Answers for a locked page must be `Cache-Control: private, no-store`.
 
 ## Web routes
