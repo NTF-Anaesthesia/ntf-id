@@ -3,7 +3,7 @@
 
 import { authUrl, swapCode, verifyIdToken } from './google.js';
 import {
-  audit, b64url, botMember, BOT_TTL_MS, createSession, deleteSession, hashToken, lookupSession, memberForSignIn,
+  audit, b64url, botMember, BOT_TTL_MS, clearExpiredSessions, createSession, deleteSession, hashToken, lookupSession, memberForSignIn,
   randomToken, SESSION_TTL_MS,
 } from './store.js';
 import {
@@ -12,6 +12,18 @@ import {
 } from './http.js';
 import { peopleGet, peoplePost } from './peoplePage.js';
 import { APP_CSS, APP_JS } from './ui.js';
+
+// Why a sign-in stopped: short codes in the address, fixed sentences on the page. Unknown codes show nothing, so a
+// link cannot put made-up words on this page.
+const STOPPED = {
+  cancelled: 'Sign-in was cancelled. Nothing was changed.',
+  state: 'That sign-in ran out of time or was started in another tab. Please try again.',
+  google: 'Google\'s answer could not be checked. Please try again.',
+  linked: 'This email is already linked to a different Google account. Sign in with that account, or ask an admin.',
+  raced: 'Sign-in was interrupted. Please try again.',
+};
+const SIGNED_OUT = { 1: 'You are signed out.', all: 'You are signed out on every device.' };
+const GUIDES = 'https://guides.anantf.com/';
 
 const LEVEL_NAMES = { none: 'Signed in, not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant' };
 
@@ -50,7 +62,10 @@ export const ROUTE_LIST = Object.keys(ROUTES);
 export async function handle(request, env) {
   const url = new URL(request.url);
   const route = ROUTES[url.pathname];
-  if (!route) return page('Not found', '<p>Not found.</p>', { status: 404 });
+  if (!route) {
+    return page('Not found', '<p>Not found.</p><p><a href="https://anantf.com/">anantf.com</a> · <a href="/">Sign-in page</a></p>',
+      { status: 404 });
+  }
   const fn = route[request.method];
   if (!fn) return page('Not allowed', '<p>Not allowed.</p>', { status: 405 });
   let cfg;
@@ -96,21 +111,31 @@ export async function session(env, input, now = Date.now()) {
 
 async function home(request, env, url, cfg) {
   const { who, setCookie } = await sessionAndCookie(env, request);
-  const err = url.searchParams.get('e');
-  const notice = err ? `<p class="no">Sign-in stopped: ${esc(err)}</p>` : '';
+  const code = url.searchParams.get('e');
+  const why = code && Object.hasOwn(STOPPED, code) ? STOPPED[code] : '';
+  const ret = safeReturn(url.searchParams.get('return') || '', cfg.domain);
+  const signinHref = ret ? `/signin?return=${encodeURIComponent(ret)}` : '/signin';
+  const out = url.searchParams.get('out');
+  let notice = why ? `<p class="no" role="alert">${esc(why)}</p>` : '';
+  if (!who && out && Object.hasOwn(SIGNED_OUT, out)) notice += `<p class="ok" role="status">${SIGNED_OUT[out]}</p>`;
   let body;
   if (who) {
     body = `${notice}<p class="ok">Signed in as <b>${esc(who.name || who.email)}</b> (${esc(who.email)}).</p>
       <p>Level: ${esc(LEVEL_NAMES[who.level] || who.level)}${who.admin ? ' · admin' : ''}</p>
-      ${who.level === 'none' && !who.admin ? '<p>Ask a member to add your Google email to see the members-only pages.</p>' : ''}
+      ${who.level === 'none' && !who.admin ? '<p>To see the members-only pages, ask a colleague who is a member (or an admin) to add this Google email on their People page.</p>' : ''}
       ${who.rank >= 1 || who.admin || who.tags.includes('babymo-faculty') ? '<p><a class="app-btn app-btn--secondary" href="/people">People: add a colleague</a></p>' : ''}
-      <form method="post" action="/signout"><button type="submit" class="app-btn app-btn--outline">Sign out</button></form>`;
+      <p><a class="app-btn app-btn--plain" href="${GUIDES}">Guides</a></p>
+      <form method="post" action="/signout"><button type="submit" class="app-btn app-btn--outline">Sign out</button></form>
+      <form method="post" action="/signout" class="id-gap"><input type="hidden" name="all" value="1">
+        <button type="submit" class="app-btn app-btn--plain">Sign out on every device</button></form>
+      <p class="small">For a lost phone or a shared computer: ends every anantf.com sign-in you have.</p>`;
   } else {
     body = `${notice}<p>One sign-in for the anantf.com members' pages.</p>
-      <p><a class="app-btn app-btn--primary" href="/signin">Sign in with Google</a></p>`;
+      <p><a class="app-btn app-btn--primary" href="${esc(signinHref)}">${why ? 'Try again' : 'Sign in with Google'}</a></p>
+      ${ret ? `<p><a href="${esc(ret)}">Back to the page you came from</a></p>` : ''}`;
   }
   body += `<p class="small">Signing in keeps your name and Google email so members' pages know you.
-    <a href="https://anantf.com/privacy">Privacy</a></p>`;
+    <a class="id-tap" href="https://anantf.com/privacy">Privacy</a></p>`;
   return page('anantf sign-in', body, { cookies: setCookie ? [setCookie] : [] });
 }
 
@@ -133,29 +158,34 @@ function signin(request, env, url, cfg) {
     { cookies: [flowCookie(flow)] });
 }
 
-function stopped(cfg, why) {
-  return redirect(`${cfg.home}?e=${encodeURIComponent(why)}`, { cookies: [CLEAR_FLOW] });
+// Back to the sign-in page with a short reason code and, when the flow cookie had one, the page to return to
+// (checked again by safeReturn). The detail goes to the Worker log only.
+function stopped(cfg, code, ret, detail) {
+  if (detail) console.log('ntf-id sign-in stopped', code, String(detail).slice(0, 80));
+  const back = ret && ret !== cfg.home ? `&return=${encodeURIComponent(ret)}` : '';
+  return redirect(`${cfg.home}?e=${code}${back}`, { cookies: [CLEAR_FLOW] });
 }
 
 async function callback(request, env, url, cfg) {
   const cookies = parseCookies(request.headers.get('Cookie'));
   const [state, nonce, retEnc] = String(cookies[FLOW_COOKIE] || '').split('.');
-  if (url.searchParams.get('error')) return stopped(cfg, `Google said ${url.searchParams.get('error').slice(0, 60)}`);
-  if (!state || !nonce || url.searchParams.get('state') !== state) return stopped(cfg, 'state missing or wrong');
   const ret = safeReturn(textDecode(retEnc || ''), cfg.domain) || cfg.home;
+  const gErr = url.searchParams.get('error');
+  if (gErr) return stopped(cfg, gErr === 'access_denied' ? 'cancelled' : 'google', ret, gErr);
+  if (!state || !nonce || url.searchParams.get('state') !== state) return stopped(cfg, 'state', ret);
   const code = url.searchParams.get('code');
-  if (!code) return stopped(cfg, 'no code');
+  if (!code) return stopped(cfg, 'google', ret, 'no code');
 
   const swapped = await swapCode({
     code, clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.REDIRECT_URI,
   });
-  if (swapped.error) return stopped(cfg, swapped.error);
+  if (swapped.error) return stopped(cfg, 'google', ret, swapped.error);
   const checked = await verifyIdToken(swapped.idToken, { clientId: env.GOOGLE_CLIENT_ID, nonce });
-  if (checked.error) return stopped(cfg, checked.error);
+  if (checked.error) return stopped(cfg, 'google', ret, checked.error);
   const { sub, email, name } = checked.claims;
 
   const found = await memberForSignIn(env.DB, { sub, email, name });
-  if (found.error) return stopped(cfg, found.error);
+  if (found.error) return stopped(cfg, Object.hasOwn(STOPPED, found.error) ? found.error : 'raced', ret);
   const old = cookies[SESSION_COOKIE];
   if (old) await deleteSession(env.DB, old);
   const token = await createSession(env.DB, found.member.id);
@@ -165,22 +195,36 @@ async function callback(request, env, url, cfg) {
 
 function signoutPage(request, env, url, cfg) {
   const ret = safeReturn(url.searchParams.get('return') || '', cfg.domain) || cfg.home;
-  return page('Sign out', `<form method="post" action="/signout">
+  return page('Sign out', `<p>This signs you out of the anantf.com members' pages (guides, SAQ marker, People) on this
+    device.</p>
+    <p class="small">Baby MO and Journal club keep their own sign-in on this device: use Sign out inside each of them too.</p>
+    <form method="post" action="/signout">
     <input type="hidden" name="return" value="${esc(ret)}">
-    <button type="submit" class="app-btn app-btn--primary">Sign out of anantf.com</button></form>`);
+    <button type="submit" class="app-btn app-btn--primary">Sign out of anantf.com</button></form>
+    <p><a class="id-tap" href="${esc(ret)}">Cancel</a></p>`);
 }
 
+// Sign out: this session, or with all=1 every session of this member (a lost phone, a ward computer).
 async function signout(request, env, url, cfg) {
-  let ret = cfg.home;
+  let ret = null;
+  let all = false;
   const type = request.headers.get('Content-Type') || '';
   if (type.startsWith('application/x-www-form-urlencoded')) {
     const form = await request.formData().catch(() => null);
-    ret = safeReturn(form && form.get('return') || '', cfg.domain) || cfg.home;
+    ret = safeReturn(form && form.get('return') || '', cfg.domain);
+    all = !!form && form.get('all') === '1';
   }
   const token = parseCookies(request.headers.get('Cookie'))[SESSION_COOKIE];
   const member = await deleteSession(env.DB, token);
-  if (member) await audit(env.DB, { actor: member, action: 'signout', target: member });
-  return redirect(ret, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
+  if (member) {
+    let detail = null;
+    if (all) {
+      const res = await env.DB.prepare('DELETE FROM sessions WHERE member = ?').bind(member).run();
+      detail = `everywhere; sessions ${1 + (res.meta ? res.meta.changes : 0)}`;
+    }
+    await audit(env.DB, { actor: member, action: 'signout', target: member, detail });
+  }
+  return redirect(ret || `${cfg.home}?out=${all ? 'all' : '1'}`, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
 }
 
 // --- People page: invites, levels, tags (rules in people.js) ------------------------------
@@ -238,6 +282,8 @@ async function testSession(request, env) {
   const body = await request.json().catch(() => ({}));
   const member = await botMember(env.DB, body && typeof body.bot === 'string' ? body.bot : '');
   if (!member) return json({ error: 'bot must be one of none, resident, senior, consultant, admin' }, { status: 400 });
+  // Each check leaves a one-day session behind; the run-out ones (anyone's) are cleared here, 100 at a time.
+  await clearExpiredSessions(env.DB);
   const token = await createSession(env.DB, member.id, { ttl: BOT_TTL_MS });
   await audit(env.DB, { actor: member.id, action: 'test-door', target: member.id });
   return json({ token, cookie: `${SESSION_COOKIE}=${token}`, member: member.id, expiresInS: BOT_TTL_MS / 1000 });

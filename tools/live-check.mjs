@@ -29,6 +29,12 @@ for (const [bot, [level, admin]] of Object.entries(EXPECT)) {
     ok(who && who.level === level && who.admin === admin && Array.isArray(who.tags) && typeof who.id === 'number'
       && who.email === `bot-${bot}@example.com`, `${bot}: session() over the binding: ${JSON.stringify(who)}`);
   }
+  if (bot === 'admin') {
+    // Bots act only on test addresses: the admin bot's People page lists no real person.
+    const html = await (await fetch(`${base}/people`, { headers: { Cookie: cookie } })).text();
+    const emails = [...html.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+/g)].map((m) => m[0].toLowerCase()).filter((e) => e !== 'name@gmail.com'); // the Add box's placeholder
+    ok(/Everyone \(/.test(html) && emails.every((e) => e.endsWith('@example.com')), `admin bot sees test addresses only (${emails.length})`);
+  }
   const cross = await fetch(`${base}/signout`, { method: 'POST', redirect: 'manual',
     headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-site', Origin: 'https://guides.anantf.com' } });
   ok(cross.status === 403, `${bot}: sign-out from another origin refused (${cross.status})`);
@@ -44,6 +50,8 @@ for (const [bot, [level, admin]] of Object.entries(EXPECT)) {
 }
 const bad = await fetch(`${base}/signin?return=${encodeURIComponent('https://evil.example.com/')}`, { redirect: 'manual' });
 ok(bad.status === 400, 'return address outside anantf.com refused');
+const spoof = await (await fetch(`${base}/?e=${encodeURIComponent('made-up words 4242')}`)).text();
+ok(!spoof.includes('4242'), 'made-up text in ?e= is not shown');
 const csp = (await fetch(`${base}/`)).headers.get('content-security-policy') || '';
 ok(/script-src 'self'/.test(csp) && !/unsafe-inline/.test(csp), 'CSP with no inline script');
 console.log(failed ? `${failed} failed` : 'all passed');

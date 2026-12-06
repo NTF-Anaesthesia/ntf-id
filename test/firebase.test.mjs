@@ -293,3 +293,13 @@ test('each app is wired to its own tag and secret', () => {
   assert.deepEqual(APPS.babymo, { tag: 'babymo-faculty', secret: 'FIREBASE_MO_SA', rowBy: 'email' });
   assert.deepEqual(APPS.journalclub, { tag: 'journalclub', secret: 'FIREBASE_JC_SA', rowBy: 'uid' });
 });
+
+test('Baby MO admin row only when an ntf-id admin gives the tag to an ntf-id admin; a token never makes one', async () => {
+  const fac = await member('fay@example.com', 'consultant', { tags: ['babymo-faculty'] });
+  const adm = await member('ada@example.com', 'consultant', { admin: true, name: 'Ada' });
+  assert.equal((await post(fac.cookie, { do: 'tag-on', id: String(adm.id), tag: 'babymo-faculty' })).status, 303);
+  assert.deepEqual(row(g, 'mo-test', 'members/ada@example.com'), { role: 'editor', name: 'Ada' });
+  const bea = await member('bea@example.com', 'consultant', { admin: true, tags: ['babymo-faculty'], name: 'Bea' });
+  await firebaseToken(env, await bea.who(), 'babymo');
+  assert.deepEqual(row(g, 'mo-test', 'members/bea@example.com'), { role: 'editor', name: 'Bea' });
+});

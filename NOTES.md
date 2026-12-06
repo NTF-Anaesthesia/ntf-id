@@ -34,6 +34,26 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
 - A person nobody has added gets a member row with level `none` on first sign-in, so an invite later just raises the
   level of that row. A member found by `sub` whose Google address changed gets the new address, unless another live row
   holds it. Removed rows are kept (for the log); a removed person who signs in again gets a fresh `none` row.
+- Test-door bots act only on test addresses: a bot may change, tag, invite or undo only rows and addresses ending
+  `@example.com`, and its People page lists only those; people cannot change bots. So a leaked door secret cannot
+  change, plant or tag a real member (it still reads what a consultant admin can read: change the secret if it
+  leaks). The door also clears up to 100 run-out sessions per call.
+- Gmail addresses: dots, a `+tag` and `googlemail.com` mean nothing to Gmail, so an invite typed as
+  `Jane.Doe+x@googlemail.com` matches the account `janedoe@gmail.com` (`gmailKey` in `src/store.js`). Used only as a
+  fallback after the exact match, only for gmail.com and googlemail.com, and a sign-in binds only when exactly one
+  unbound live row matches; the row then takes the address Google sends. Invites and "add as faculty" see the
+  same account in another form too.
+- A stopped sign-in sends a short code (`?e=cancelled|state|google|linked|raced`) and the page shows a fixed
+  sentence plus "Try again" back to the page the person came from; unknown codes show nothing, so a link cannot
+  put made-up words on the page. The technical reason goes to the Worker log.
+- Sign out: `/signout` ends this device's session; the home page also offers "Sign out on every device" (`all=1`).
+  Neither signs anyone out of Baby MO or Journal club (Firebase keeps its own session); the sign-out page says so.
+- Accepted risk (review, 7 Dec 2026): the session cookie is `Domain=anantf.com`, so it is also sent to the hosts
+  served by GitHub Pages (anantf.com, www, naps2026, edit). It is HttpOnly, so no page script can read it; GitHub
+  already hosts those pages. Rule: never point an anantf.com subdomain at a host the maintainers do not run. Moving
+  the apex to a Worker (later wiki work) ends this.
+- An invite that holds a tag cannot be undone by its maker (an app row may hang on the tag): an admin takes the tag
+  off first.
 - **Firebase bridge** (`src/firebase.js`, RPC `firebaseToken` in the README):
   - Each Firebase project (Baby MO's, Journal club's) has a service account `ntf-id-bridge` with a custom role
     `ntfIdBridge`: `firebaseauth.users.get` and `.create`, `datastore.entities.get`, `.create`, `.update`,
@@ -42,9 +62,16 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   - Checked live on both projects (6 Dec 2026): after `signInWithCustomToken` for an existing user, the ID token
     carries `email` and `email_verified: true` (from the user record) and `firebase.sign_in_provider: 'custom'`, so
     Baby MO's email-keyed rules and Journal club's `members/<uid>` rules work unchanged.
+  - Sync is on for both apps since 7 Dec 2026 (`FIREBASE_SYNC: "babymo,journalclub"`). It acts only when a tag is
+    given or taken or a member is removed on the People page, and at a tag holder's own token call (create-if-absent);
+    there is no sweep, so switching it on changed no row by itself. Switch an app off by removing it from the var
+    and deploying. A Baby MO faculty member who takes the tag from another faculty member deletes that person's
+    Baby MO editor row (same as removing them in Baby MO, which faculty could not do before); only an ntf-id admin
+    can take a Baby MO admin row.
   - Row sync, per app listed in `FIREBASE_SYNC`: giving `journalclub` writes `members/<uid>` = `{ email, name,
     role: 'member', inviteId: 'ntf-id', joinedAt }`; giving `babymo-faculty` writes `members/<email>` = `{ role:
-    'editor' (or 'admin' for an ntf-id admin), name }`. An existing row is never overwritten. Taking the tag from a
+    'editor' (or 'admin' when an ntf-id admin gives it to another ntf-id admin), name }`; a row made at a token
+    call is always 'editor'. An existing row is never overwritten. Taking the tag from a
     holder, or removing the member, deletes the row; a Baby MO row with role `admin` only by an ntf-id admin. The
     Firebase user and its data always stay.
   - Order: the Firebase write runs first, after the permission check; if it fails, nothing changes in ntf-id either

@@ -32,13 +32,14 @@ Then, in its fetch handler:
 const who = await env.ID.session(request.headers.get('Cookie'));   // or pass the Request itself
 // who is null (signed out), or:
 // { id: 12, name: 'Ana Tan', email: 'ana.tan@example.com',
-//   level: 'resident', rank: 1, tags: ['journalclub'], admin: false }
+//   level: 'resident', rank: 1, tags: ['journalclub'], admin: false, bot: false }
 ```
 
 - `level`: `none` (signed in, not added), `resident`, `senior` (senior resident), `consultant` (AC and above).
   `rank` is the same as a number (0 to 3), so "Senior resident and above" is `who && who.rank >= 2`.
 - `tags`: extra access beside the level, sorted: `journalclub`, `babymo-faculty`.
 - `admin`: true for the site's admins.
+- `bot`: true only for the test door's bot members (made-up `example.com` addresses).
 - `env.ID.sessionAndCookie(cookie)` returns `{ who, setCookie }`. `setCookie` is a `Set-Cookie` value when the
   session was just renewed (once it is over 30 days old), else `null`; a Worker that wants long-lived sign-ins
   appends it to its response: `if (setCookie) response.headers.append('Set-Cookie', setCookie)`.
@@ -52,7 +53,8 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
   `firebase-unavailable`. The calling Worker serves this on its own same-origin route and never caches it.
 - These methods exist only over the binding; they cannot be reached from the internet.
 - Sign-out: link to `https://id.anantf.com/signout?return=<page>` (a page with one button; the sign-out itself is a
-  same-origin POST that removes the session on the server and clears the cookie).
+  same-origin POST that removes the session on the server and clears the cookie). It does not sign anyone out of a
+  Firebase app (Baby MO, Journal club): each keeps its own sign-in and its own Sign out button.
 - Answers for a locked page must be `Cache-Control: private, no-store`.
 
 ## Web routes
@@ -62,7 +64,7 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
 | `GET /` | Signed-in status, sign-in link or sign-out button. |
 | `GET /signin?return=` | Starts the Google redirect. In-app browsers (WhatsApp, Telegram, ...) get "open in your browser" first. |
 | `GET /callback` | Google comes back here. |
-| `GET /signout?return=`, `POST /signout` | Sign out (the POST must come from this origin). |
+| `GET /signout?return=`, `POST /signout` | Sign out (the POST must come from this origin); `all=1` in the form ends every session of that member. |
 | `GET /people`, `POST /people` | People page: add a colleague (own level or below), my invites, Baby MO faculty, admins' list. |
 | `GET /me` | `{ signedIn, name, level, rank }` for static pages; CORS with credentials for the origins in `ME_ORIGINS` only. |
 | `POST /test/session` | Test door: bot sessions for scripted checks, with the `TEST_DOOR_SECRET` bearer. 404 when the secret is not set. |

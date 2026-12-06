@@ -32,9 +32,32 @@ export async function audit(db, { actor = null, action, target = null, detail = 
     .bind(actor, action, target, detail, now).run();
 }
 
+// Gmail ignores dots and anything after a "+" in the name part, and googlemail.com is the same as gmail.com, so
+// "Jane.Doe+x@googlemail.com" and "janedoe@gmail.com" are one account. Returns that one form for a Gmail address,
+// null for any other domain (where dots can matter). Used only as a fallback after an exact match fails.
+export function gmailKey(email) {
+  const m = /^([^@]+)@(gmail\.com|googlemail\.com)$/.exec(String(email || '').trim().toLowerCase());
+  if (!m) return null;
+  const name = m[1].split('+')[0].replace(/\./g, '');
+  return name ? `${name}@gmail.com` : null;
+}
+
+// Live rows holding a Gmail address that is the same account as `email` in another form (see gmailKey).
+export async function gmailTwins(db, email, { unboundOnly = false } = {}) {
+  const k = gmailKey(email);
+  if (!k) return [];
+  const { results } = await db.prepare(
+    `SELECT * FROM members WHERE removed IS NULL AND (email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com')
+     ${unboundOnly ? 'AND sub IS NULL' : ''}`,
+  ).all();
+  return results.filter((r) => r.email !== email && gmailKey(r.email) === k);
+}
+
 // Finds the member for a checked Google sign-in.
 // 1. A live row with this Google account (sub).
 // 2. Else the live row invited under this email, if it has no Google account bound yet: bind it.
+//    A Gmail address typed in another form (dots, +tag, googlemail.com) counts, when exactly one such unbound row
+//    exists; the row then takes the address Google uses.
 // 3. Else, if no live row holds the email, a new row with level "none" (signed in, not invited).
 // Returns { member } or { error }.
 export async function memberForSignIn(db, { sub, email, name }, now = Date.now()) {
@@ -57,15 +80,19 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
     }
     return { member: row };
   }
-  const byEmail = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(email).first();
+  let byEmail = await db.prepare('SELECT * FROM members WHERE email = ? AND removed IS NULL').bind(email).first();
+  if (!byEmail) {
+    const twins = await gmailTwins(db, email, { unboundOnly: true });
+    if (twins.length === 1) byEmail = twins[0];
+  }
   if (byEmail) {
-    if (byEmail.sub) return { error: 'this email is linked to another Google account' };
+    if (byEmail.sub) return { error: 'linked' };
     const res = await db.prepare(
-      'UPDATE members SET sub = ?, name = COALESCE(?, name) WHERE id = ? AND sub IS NULL AND removed IS NULL',
-    ).bind(sub, name, byEmail.id).run();
-    if (!res.meta || res.meta.changes !== 1) return { error: 'sign-in raced, try again' };
-    await audit(db, { actor: byEmail.id, action: 'bind', target: byEmail.id, now });
-    return { member: { ...byEmail, sub, name: name || byEmail.name } };
+      'UPDATE members SET sub = ?, name = COALESCE(?, name), email = ? WHERE id = ? AND sub IS NULL AND removed IS NULL',
+    ).bind(sub, name, email, byEmail.id).run();
+    if (!res.meta || res.meta.changes !== 1) return { error: 'raced' };
+    await audit(db, { actor: byEmail.id, action: 'bind', target: byEmail.id, detail: byEmail.email !== email ? 'gmail form' : null, now });
+    return { member: { ...byEmail, sub, email, name: name || byEmail.name } };
   }
   let created;
   try {
@@ -76,7 +103,7 @@ export async function memberForSignIn(db, { sub, email, name }, now = Date.now()
     // Only a lost race (another sign-in made the row first) is retried by the person; anything else is a real error.
     const now2 = await db.prepare('SELECT 1 FROM members WHERE (sub = ? OR email = ?) AND removed IS NULL')
       .bind(sub, email).first();
-    if (now2) return { error: 'sign-in raced, try again' };
+    if (now2) return { error: 'raced' };
     throw e;
   }
   await audit(db, { actor: created.id, action: 'join-unlisted', target: created.id, now });
@@ -107,6 +134,7 @@ function shape(row) {
     rank: LEVELS.indexOf(row.level),
     tags: row.tags ? String(row.tags).split(',').sort() : [],
     admin: row.admin === 1,
+    bot: row.bot === 1,
   };
 }
 
@@ -136,6 +164,13 @@ export async function lookupSession(db, token, now = Date.now()) {
     await db.prepare('UPDATE sessions SET seen = ? WHERE hash = ?').bind(now, hash).run();
   }
   return { who: shape(row), renewed };
+}
+
+// Clears up to 100 run-out sessions at a time (D1 has no DELETE ... LIMIT, hence the sub-select).
+export async function clearExpiredSessions(db, now = Date.now()) {
+  const res = await db.prepare('DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE expires <= ? LIMIT 100)')
+    .bind(now).run();
+  return res.meta ? res.meta.changes : 0;
 }
 
 // Test door: one bot member per level (plus an admin bot), made on first use. Bots use example.com
