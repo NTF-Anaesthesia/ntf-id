@@ -22,7 +22,12 @@ const STOPPED = {
   linked: 'This email is already linked to a different Google account. Sign in with that account, or ask an admin.',
   raced: 'Sign-in was interrupted. Please try again.',
 };
-const SIGNED_OUT = { 1: 'You are signed out.', all: 'You are signed out on every device.' };
+const SIGNED_OUT = {
+  1: 'You are signed out.',
+  all: 'You are signed out on every device.',
+  device: 'Signed out on this device only: your other devices could not be signed out just now. Sign in again in a few'
+    + ' minutes and press Sign out on every device once more.',
+};
 const GUIDES = 'https://guides.anantf.com/';
 
 const LEVEL_NAMES = { none: 'Signed in, not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant' };
@@ -233,6 +238,9 @@ const FIREBASE_APPS_NOTE = `<p class="small">Baby MO and Journal club: if you ar
 function signoutPage(request, env, url, cfg) {
   const ret = safeReturn(url.searchParams.get('return') || '', cfg.domain) || cfg.home;
   const sw = isSwitch(ret, cfg);
+  // Cancel goes back to the page the person came from: for a switch, the return address inside the /signin address
+  // (checked by the same rule), never the /signin itself, which would open Google's account chooser.
+  const back = sw ? safeReturn(new URL(ret).searchParams.get('return') || '', cfg.domain) || cfg.home : ret;
   const lead = sw
     ? `<p>To use another Google account, this signs you out of anantf.com first, then opens the Google account chooser
     so you can pick the other account.</p>`
@@ -242,7 +250,7 @@ function signoutPage(request, env, url, cfg) {
     <form method="post" action="/signout">
     <input type="hidden" name="return" value="${esc(ret)}">
     <button type="submit" class="app-btn app-btn--primary">${sw ? 'Sign out and choose an account' : 'Sign out of anantf.com'}</button></form>
-    <p><a class="id-tap" href="${esc(ret)}">Cancel</a></p>`);
+    <p><a class="id-tap" href="${esc(back)}">Cancel</a></p>`);
 }
 
 // Sign out: this session, or with all=1 every session of this member (a lost phone, a ward computer).
@@ -256,8 +264,10 @@ async function signout(request, env, url, cfg) {
     all = !!form && form.get('all') === '1';
   }
   const token = parseCookies(request.headers.get('Cookie'))[SESSION_COOKIE];
-  // The cookie on this device is cleared even when the database cannot be reached (the server-side session then
-  // runs out on its own, and nothing on this device carries it any more).
+  // The cookie on this device is cleared even when the database cannot be reached. The server-side session then stays
+  // valid until it runs out (and is renewed while someone uses it), though nothing on this device carries it any more;
+  // for "every device" the page then says only this device was signed out.
+  let reached = false;
   try {
     const member = await deleteSession(env.DB, token);
     if (member) {
@@ -268,10 +278,12 @@ async function signout(request, env, url, cfg) {
       }
       await audit(env.DB, { actor: member, action: 'signout', target: member, detail });
     }
+    reached = true;
   } catch (e) {
     console.error('ntf-id signout db', String((e && e.message) || e));
   }
-  return redirect(ret || `${cfg.home}?out=${all ? 'all' : '1'}`, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
+  const to = all && !reached ? `${cfg.home}?out=device` : ret || `${cfg.home}?out=${all ? 'all' : '1'}`;
+  return redirect(to, { status: 303, cookies: [clearSessionCookie(cfg.domain)] });
 }
 
 // --- People page: invites, levels, tags (rules in people.js) ------------------------------

@@ -59,7 +59,9 @@ function addSection(actor, typed = {}) {
       <select class="app-input" name="level">${levelOptions(levels, level)}</select></label>
     <button type="submit" class="app-btn app-btn--primary app-btn--block">Add</button>
   </form>
-  <p class="app-section-footer">No email is sent: you get a message to paste into WhatsApp. They are in as soon as they sign in with that Google account.</p></section>`;
+  <p class="app-section-footer">No email is sent: you get a message to paste into WhatsApp. They are in as soon as they sign in with that Google account.
+    Someone who signs in without being added sees only the open pages. Tags (Journal club, Baby MO faculty) open those
+    apps, on top of the level.</p></section>`;
 }
 
 function messageCard(actor, member) {
@@ -74,21 +76,33 @@ function messageCard(actor, member) {
     </div></div></section>`;
 }
 
+function inviteState(m) {
+  if (m.used) return 'signed in';
+  if (m.changed) return 'changed by an admin';
+  return m.raised ? 'had signed in before you added them' : 'waiting for their first sign-in';
+}
+
 function invitesSection(list) {
   if (!list.length) return '';
   const rows = list.map((m) => `<li class="app-row id-row"><span class="app-row-body">
       <span class="app-row-title">${who(m)}</span>
-      <span class="app-row-sub">${esc(LEVEL_LABEL[m.level])} · ${m.used ? 'signed in' : 'waiting for their first sign-in'}${m.tags.length ? ' · holds a tag' : ''}</span></span>
-      ${m.used || m.tags.length ? '' : form('undo', { id: m.id }, 'Undo')}</li>`).join('');
+      <span class="app-row-sub">${esc(LEVEL_LABEL[m.level])} · ${inviteState(m)}${m.tags.length ? ' · holds a tag' : ''}</span></span>
+      ${m.used || m.changed || m.tags.length ? '' : form('undo', { id: m.id }, 'Undo')}</li>`).join('');
   return `<section class="app-section"><h2 class="app-section-header">My invites</h2><ul class="app-list">${rows}</ul>
     <p class="app-section-footer">You can undo an invite until they first sign in. After that, ask an admin. An invite
     that holds a tag cannot be undone: take the tag off first (${TAG_OFF_WHO}).</p></section>`;
 }
 
 function babymoSection(list, actor, canInvite) {
-  // No Remove on your own row: stepping down is done by another faculty member or an admin, never by a slip.
+  // No Remove on your own row: stepping down is done by another faculty member or an admin, never by a slip. No Remove
+  // beside an anantf admin for someone who is not one (it would be refused).
+  const rowEnd = (m) => {
+    if (m.id === actor.id) return '<span class="app-small app-muted">You</span>';
+    if (m.admin && !actor.admin) return '<span class="app-small app-muted">Admin</span>';
+    return form('tag-off', { id: m.id, tag: 'babymo-faculty' }, 'Remove');
+  };
   const rows = list.map((m) => `<li class="app-row id-row"><span class="app-row-body"><span class="app-row-title">${who(m)}</span></span>
-      ${m.id === actor.id ? '<span class="app-small app-muted">You</span>' : form('tag-off', { id: m.id, tag: 'babymo-faculty' }, 'Remove')}</li>`).join('')
+      ${rowEnd(m)}</li>`).join('')
     || '<li class="app-row"><span class="app-row-body app-muted">No one yet.</span></li>';
   return `<section class="app-section"><h2 class="app-section-header">Baby MO faculty (${list.length})</h2>
   <ul class="app-list">${rows}</ul>
@@ -228,37 +242,63 @@ export async function peoplePost(request, env, cfg, actor) {
 // Firebase apps: give or take each app's member row to match a tag change, before the change is written here, so a
 // failure leaves both sides as they were and the same button can simply be pressed again. Every outcome is audited.
 // On success returns { rows: { <tag>: { pending, key } } } for setTag to keep with the grant (migrations/0003).
+// Removals are checked in every app first (an app admin's row is refused, an app that cannot be reached stops it), and
+// only then is any row deleted, so a refusal never leaves one app's row already gone.
+const REFUSED = {
+  'app-admin-jc': 'They are a Journal club admin. Make them a plain member inside Journal club first, then try again here.',
+  'app-admin': 'They are a Baby MO admin: only an anantf admin can take Baby MO faculty from them.',
+};
+
+async function auditRow(env, actor, member, app, on, bad, what) {
+  try {
+    await audit(env.DB, {
+      actor: actor.id, action: bad ? 'firebase-row-failed' : 'firebase-row', target: member.id,
+      detail: `${app} ${on ? 'on' : 'off'}: ${what}`,
+    });
+  } catch (e) {
+    console.error('audit', String((e && e.message) || e));
+  }
+}
+
 async function firebaseRows(env, actor, member, changes) {
+  for (const [tag, on] of changes) {
+    const app = APP_OF_TAG[tag];
+    if (!app || on) continue;
+    let res;
+    try {
+      res = await syncTag(env, app, member, false, { actorAdmin: !!actor.admin, check: true });
+    } catch (e) {
+      res = { error: String((e && e.message) || e).slice(0, 200) };
+    }
+    if (res.error || REFUSED[res.skipped]) {
+      await auditRow(env, actor, member, app, false, true, res.error || res.skipped);
+      return { error: REFUSED[res.skipped] || `Nothing changed: the ${TAG_LABEL[tag]} app could not be reached just now. Try again in a minute.` };
+    }
+  }
   const failed = [];
   const done = [];
   const rows = {};
   for (const [tag, on] of changes) {
     const app = APP_OF_TAG[tag];
     if (!app) continue;
+    const label = TAG_LABEL[tag].replace(' faculty', '');
     let res;
     try {
       res = await syncTag(env, app, member, on, { actorAdmin: !!actor.admin });
     } catch (e) {
-      res = { error: String((e && e.message) || e).slice(0, 200) };
+      res = { error: String((e && e.message) || e).slice(0, 200), partial: !!(e && e.partial) };
     }
-    const bad = res.error || res.skipped === 'app-admin' || res.skipped === 'app-admin-jc';
-    if (res.done && res.done !== 'none' && res.done !== 'kept') done.push(`${TAG_LABEL[tag].replace(' faculty', '')} row was ${on ? 'added' : 'removed'}`);
+    const refused = REFUSED[res.skipped];
+    const bad = res.error || refused;
+    if (res.done && res.done !== 'none' && res.done !== 'kept') done.push(`${label} row was ${on ? 'added' : 'removed'}`);
+    if (res.partial) done.push(`${label} rows were partly removed`);
     rows[tag] = { pending: !(res.done && res.pending === false), key: res.key || null };
     if (res.done || bad || res.skipped === 'not-signed-in') {
-      try {
-        await audit(env.DB, {
-          actor: actor.id, action: bad ? 'firebase-row-failed' : 'firebase-row', target: member.id,
-          detail: `${app} ${on ? 'on' : 'off'}: ${res.done || res.error || res.skipped}`,
-        });
-      } catch (e) {
-        console.error('audit', String((e && e.message) || e));
-      }
+      await auditRow(env, actor, member, app, on, bad, res.done || res.error || res.skipped);
     }
-    if (res.skipped === 'app-admin-jc') {
-      return { error: 'They are a Journal club admin. Make them a plain member inside Journal club first, then try again here.'
-        + (done.length ? ` (The ${done.join(' and the ')} already.)` : '') };
-    }
-    if (bad) failed.push(res.skipped === 'app-admin' ? `${TAG_LABEL[tag]} (an app admin: only an admin can do this)` : TAG_LABEL[tag]);
+    // Changed in the app between the check and now: refuse the same way.
+    if (refused) return { error: refused + (done.length ? ` (The ${done.join(' and the ')} already.)` : '') };
+    if (bad) failed.push(TAG_LABEL[tag]);
   }
   if (!failed.length) return { rows };
   const what = `the ${failed.join(' and ')} app could not be updated just now`;

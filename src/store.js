@@ -192,6 +192,12 @@ export async function botMember(db, kind, now = Date.now()) {
   const sub = `bot:${kind}`;
   const find = () => db.prepare('SELECT * FROM members WHERE sub = ? AND removed IS NULL').bind(sub).first();
   const found = await find();
+  // A bot admin may act on other bots (live checks give and take tags on them): the door always hands back the bot
+  // at its own level and admin flag.
+  if (found && (found.level !== bot.level || found.admin !== bot.admin)) {
+    await db.prepare('UPDATE members SET level = ?, admin = ? WHERE id = ?').bind(bot.level, bot.admin, found.id).run();
+    return { ...found, level: bot.level, admin: bot.admin };
+  }
   if (found) return found;
   try {
     return await db.prepare(

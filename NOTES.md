@@ -39,7 +39,8 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   change, plant or tag a real member, nor learn whether an address belongs to a member. It still reads what a
   consultant admin can read, and in the other apps the consultant bot edits guide pages (on purpose: the guides
   checks use it) and the admin bot opened the SAQ marker settings until exams refused bots there (7 Dec 2026). So
-  change the secret if it leaks (the steps are in the maintainers' private notes). The door also clears up to 100 run-out sessions per call.
+  change the secret if it leaks (the steps are in the maintainers' private notes). The door also clears up to 100 run-out sessions per call, and hands back each bot at its own
+  level and admin flag (a bot admin may change other bots, e.g. to give and take tags in a live check).
 - Gmail addresses: dots, a `+tag` and `googlemail.com` mean nothing to Gmail, so an invite typed as
   `Jane.Doe+x@googlemail.com` matches the account `janedoe@gmail.com` (`gmailKey` in `src/store.js`). Used only as a
   fallback after the exact match, only for gmail.com and googlemail.com, and a sign-in binds only when exactly one
@@ -49,10 +50,13 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   sentence plus "Try again" back to the page the person came from; unknown codes show nothing, so a link cannot
   put made-up words on the page. The technical reason goes to the Worker log.
 - Sign out: `/signout` ends this device's session; the home page also offers "Sign out on every device" (`all=1`).
-  The cookie is cleared even when the database cannot be reached. In Baby MO and Journal club, a sign-in made
+  The cookie is cleared even when the database cannot be reached; the server-side session then stays valid until it
+  runs out (and is renewed while used), though nothing on this device carries it any more. "Every device" with the
+  database down says "Signed out on this device only" (`?out=device`) and asks to try again later. In Baby MO and Journal club, a sign-in made
   through anantf.com ends the next time the app is opened (each app checks on load); a sign-in made with the app's
   own Google button or an MO login keeps going until Sign out inside the app; the sign-out page says so. A return
-  address of this service's own `/signin` ("Use another Google account" on a guides padlock) gets its own wording.
+  address of this service's own `/signin` ("Use another Google account" on a guides padlock) gets its own wording,
+  and its Cancel goes to the address inside that `/signin` (checked by `safeReturn`), the page the person came from.
 - Accepted risk (review, 7 Dec 2026): the session cookie is `Domain=anantf.com`, so it is also sent to the hosts
   served by GitHub Pages (anantf.com, www, naps2026, edit). It is HttpOnly, so no page script can read it; GitHub
   already hosts those pages. Rule: never point an anantf.com subdomain at a host the maintainers do not run. Moving
@@ -89,8 +93,15 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
     ntf-id admin. A Journal club row with role `admin` is never deleted from here (taking the tag or removing the
     member is refused until the app makes them a plain member), because a row given back would lose the role.
     Nobody takes a tag from themselves. The audit row names the role of each row deleted. The Firebase user and its
-    data always stay.
-  - Order: the Firebase write runs first, after the permission check; if it fails, nothing changes in ntf-id either
+    data always stay. A Baby MO address already in `row_keys` (written when the tag was given to an unused invite)
+    is not written again at the first token call, so an app admin's removal before that first sign-in stays.
+  - The Firebase user for a token: the one with the member's address; else the one this grant's token was last made
+    for (`grants.fb_uid`, migration 0004), if it still exists; else a new one. So a member whose Google address
+    changes (a Workspace rename, a Gmail form) keeps their app user, data and role instead of getting a second,
+    empty user (and being signed out by the apps' follow check).
+  - Order: a removal (tag-off, Remove) first checks every app (reads only): an app admin's row is refused and an app
+    that cannot be reached stops it, before any row is deleted anywhere. Then the Firebase write runs, after the
+    permission check; if it fails, nothing changes in ntf-id either
     and the page says so (naming any app row already changed), so the same button can be pressed again. Every call
     to Google stops waiting after 8 s; a timed-out write may still have happened, and every write is safe to repeat.
     If the database fails after the Firebase step, the page says to press the same button again. Every outcome is an `audit` row (`firebase-row`,
