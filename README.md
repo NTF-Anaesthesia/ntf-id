@@ -32,11 +32,12 @@ Then, in its fetch handler:
 const who = await env.ID.session(request.headers.get('Cookie'));   // or pass the Request itself
 // who is null (signed out), or:
 // { id: 12, name: 'Ana Tan', email: 'ana.tan@example.com',
-//   level: 'resident', rank: 1, tags: ['journalclub'], admin: false, bot: false }
+//   level: 'resident', rank: 2, tags: ['journalclub'], admin: false, bot: false }
 ```
 
-- `level`: `none` (signed in, not added), `resident`, `senior` (senior resident), `consultant` (AC and above).
-  `rank` is the same as a number (0 to 3), so "Senior resident and above" is `who && who.rank >= 2`.
+- `level`: `none` (signed in, not added), `mopex` (MOPEX MO, below resident), `resident`, `senior` (senior resident),
+  `consultant` (AC and above). `rank` is the level's place in that list and shifts when a level is added: apps
+  should check `level` by name, e.g. "Senior resident and above" is `['senior', 'consultant'].includes(who?.level)`.
 - `tags`: extra access beside the level, sorted: `journalclub`, `babymo-faculty`.
 - `admin`: true for the site's admins.
 - `bot`: true only for the test door's bot members (made-up `example.com` addresses).

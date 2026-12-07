@@ -9,7 +9,7 @@ import {
 import { audit, LEVELS } from './store.js';
 import { APP_OF_TAG, syncTag } from './firebase.js';
 
-export const LEVEL_LABEL = { none: 'Not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
+export const LEVEL_LABEL = { none: 'Not yet added', mopex: 'MOPEX', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
 export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty' };
 const GUIDES = 'https://guides.anantf.com';
 

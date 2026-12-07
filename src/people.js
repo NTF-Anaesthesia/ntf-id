@@ -4,7 +4,7 @@
 
 import { audit, gmailTwins, LEVELS, TAGS } from './store.js';
 
-export const INVITE_LEVELS = ['resident', 'senior', 'consultant'];
+export const INVITE_LEVELS = ['mopex', 'resident', 'senior', 'consultant'];
 const EMAIL_RE = /^[^\s@<>"'(),;:\\]+@[^\s@<>"'(),;:\\]+\.[^\s@<>"'(),;:\\]+$/;
 
 export function normEmail(value) {
@@ -311,7 +311,7 @@ export async function everyone(db, viewer) {
   const scope = listScope(viewer);
   const { results } = await db.prepare(
     `SELECT ${LIST_COLS}, ${ROW_UNFINISHED} FROM members m WHERE m.removed IS NULL AND ${scope}
-     ORDER BY CASE m.level WHEN 'consultant' THEN 0 WHEN 'senior' THEN 1 WHEN 'resident' THEN 2 ELSE 3 END,
+     ORDER BY CASE m.level WHEN 'consultant' THEN 0 WHEN 'senior' THEN 1 WHEN 'resident' THEN 2 WHEN 'mopex' THEN 3 ELSE 4 END,
        lower(COALESCE(NULLIF(m.name, ''), m.email)) LIMIT ${EVERYONE_CAP}`,
   ).all();
   const list = results.map(listShape);

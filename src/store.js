@@ -1,6 +1,6 @@
 // Members and sessions in D1. Every function takes the D1 binding first.
 
-export const LEVELS = ['none', 'resident', 'senior', 'consultant'];
+export const LEVELS = ['none', 'mopex', 'resident', 'senior', 'consultant'];
 export const TAGS = ['journalclub', 'babymo-faculty'];
 export const DAY_MS = 24 * 3600 * 1000;
 export const SESSION_TTL_MS = 400 * DAY_MS;
@@ -180,6 +180,7 @@ export async function clearExpiredSessions(db, now = Date.now()) {
 // addresses and a sub no Google account can have, so no real sign-in can reach them.
 export const BOTS = {
   none: { level: 'none', admin: 0 },
+  mopex: { level: 'mopex', admin: 0 },
   resident: { level: 'resident', admin: 0 },
   senior: { level: 'senior', admin: 0 },
   consultant: { level: 'consultant', admin: 0 },

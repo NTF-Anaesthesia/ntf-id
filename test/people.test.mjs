@@ -46,10 +46,13 @@ test('invites: own level or below only; admins any; level none cannot invite', a
   const con = await member('cole@example.com', 'consultant');
   const adm = await member('ada@example.com', 'consultant', { admin: true });
   const none = await member('nell@example.com', 'none');
-  assert.deepEqual(inviteLevels(await res.actor()), ['resident']);
-  assert.deepEqual(inviteLevels(await sen.actor()), ['resident', 'senior']);
-  assert.deepEqual(inviteLevels(await con.actor()), ['resident', 'senior', 'consultant']);
+  const mop = await member('mo@example.com', 'mopex');
+  assert.deepEqual(inviteLevels(await mop.actor()), ['mopex']);
+  assert.deepEqual(inviteLevels(await res.actor()), ['mopex', 'resident']);
+  assert.deepEqual(inviteLevels(await sen.actor()), ['mopex', 'resident', 'senior']);
+  assert.deepEqual(inviteLevels(await con.actor()), ['mopex', 'resident', 'senior', 'consultant']);
   assert.deepEqual(inviteLevels(await none.actor()), []);
+  assert.match((await invite(db, await mop.actor(), { email: 'x0@example.com', level: 'resident' })).error, /own level or below/);
 
   assert.match((await invite(db, await res.actor(), { email: 'x1@example.com', level: 'senior' })).error, /own level or below/);
   assert.match((await invite(db, await sen.actor(), { email: 'x1@example.com', level: 'consultant' })).error, /own level or below/);
