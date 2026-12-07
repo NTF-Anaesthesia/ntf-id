@@ -30,7 +30,7 @@ const SIGNED_OUT = {
 };
 const GUIDES = 'https://guides.anantf.com/';
 
-const LEVEL_NAMES = { none: 'Signed in, not yet added', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant' };
+const LEVEL_NAMES = { none: 'Signed in, not yet added', mopex: 'MOPEX', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant' };
 
 function config(env) {
   const self = new URL(env.REDIRECT_URI).origin;
@@ -354,7 +354,7 @@ async function testSession(request, env) {
   }
   const body = await request.json().catch(() => ({}));
   const member = await botMember(env.DB, body && typeof body.bot === 'string' ? body.bot : '');
-  if (!member) return json({ error: 'bot must be one of none, resident, senior, consultant, admin' }, { status: 400 });
+  if (!member) return json({ error: 'bot must be one of none, mopex, resident, senior, consultant, admin' }, { status: 400 });
   // Each check leaves a one-day session behind; the run-out ones (anyone's) are cleared here, 100 at a time.
   await clearExpiredSessions(env.DB);
   const token = await createSession(env.DB, member.id, { ttl: BOT_TTL_MS });

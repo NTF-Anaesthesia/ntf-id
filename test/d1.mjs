@@ -17,7 +17,10 @@ export function fakeD1() {
   const db = new DatabaseSync(':memory:');
   const dir = new URL('../migrations/', import.meta.url);
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
+    // D1 applies each migration file inside one transaction (PRAGMA defer_foreign_keys needs one).
+    db.exec('BEGIN');
     db.exec(readFileSync(new URL(f, dir), 'utf8'));
+    db.exec('COMMIT');
   }
   return {
     raw: db,

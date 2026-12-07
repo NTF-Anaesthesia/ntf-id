@@ -161,7 +161,7 @@ test('session() returns the agreed shape with tags and admin', async () => {
   const res = await signIn({ claims: { sub: '6000006', email: 'eve.koh@example.com', name: 'Eve Koh' } });
   const cookie = `other=1; __Secure-ntf_sid=${sid(res)}; x=y`;
   assert.deepEqual(await session(env, cookie), {
-    id, name: 'Eve Koh', email: 'eve.koh@example.com', level: 'consultant', rank: 3,
+    id, name: 'Eve Koh', email: 'eve.koh@example.com', level: 'consultant', rank: 4,
     tags: ['babymo-faculty', 'journalclub'], admin: true, bot: false,
   });
   // A Request works as well as a Cookie header.
