@@ -206,7 +206,8 @@ export async function removeMember(db, actor, memberId, now = Date.now(), { befo
 // the member holds the tag now); an { error } from it leaves the tag as it was.
 export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { before } = {}) {
   if (!canGiveTag(actor, tag)) {
-    return { error: tag === 'journalclub' ? 'Only admins give the Journal club tag.' : 'Only Baby MO faculty or admins can do that.' };
+    const only = { journalclub: 'Only admins give the Journal club tag.', saq: 'Only admins give the SAQ marker tag.' };
+    return { error: only[tag] || 'Only Baby MO faculty or admins can do that.' };
   }
   const row = await liveRow(db, memberId);
   if (!row) return { error: 'No such member.' };

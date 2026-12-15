@@ -6,11 +6,11 @@ import {
   BOT_ONLY, canGiveTag, everyone, invite, inviteLevels, isTestAddress, memberByEmail, myInvites, removeMember, setAdmin,
   setLevel, setTag, TAG_OFF_WHO, undoInvite, waiting, withTag,
 } from './people.js';
-import { audit, LEVELS } from './store.js';
+import { audit, LEVELS, TAGS } from './store.js';
 import { APP_OF_TAG, syncTag } from './firebase.js';
 
 export const LEVEL_LABEL = { none: 'Not yet added', mopex: 'MOPEX', resident: 'Resident', senior: 'Senior resident', consultant: 'Consultant (AC and above)' };
-export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty' };
+export const TAG_LABEL = { journalclub: 'Journal club', 'babymo-faculty': 'Baby MO faculty', saq: 'SAQ marker' };
 const GUIDES = 'https://guides.anantf.com';
 
 const OK = {
@@ -119,7 +119,7 @@ function babymoSection(list, actor, canInvite) {
 
 function memberControls(actor, m) {
   if (m.id === actor.id) return '<p class="app-small app-muted">This is you.</p>';
-  const tagButtons = ['journalclub', 'babymo-faculty'].map((t) => {
+  const tagButtons = TAGS.map((t) => {
     const has = m.tags.includes(t);
     return form(has ? 'tag-off' : 'tag-on', { id: m.id, tag: t }, `${has ? 'Remove' : 'Give'} ${esc(TAG_LABEL[t])}`);
   }).join('');

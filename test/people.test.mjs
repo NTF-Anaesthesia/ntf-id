@@ -302,3 +302,23 @@ test('People page: unknown ?ok= values show nothing', async () => {
     assert.doesNotMatch(t, /id-note--ok|native code|object Object/, k);
   }
 });
+
+test('tags: SAQ marker by admins only, for any level, shown on the admins\' list', async () => {
+  const adm = await member('ada@example.com', 'consultant', { admin: true });
+  const fac = await member('fion@example.com', 'senior', { tags: ['babymo-faculty'] });
+  const con = await member('cole@example.com', 'consultant');
+  const mo = await member('mo@example.com', 'mopex');
+  assert.match((await setTag(db, await con.actor(), mo.id, 'saq', true)).error, /Only admins give the SAQ marker tag/);
+  assert.match((await setTag(db, await fac.actor(), mo.id, 'saq', true)).error, /Only admins give the SAQ marker tag/);
+  assert.ok((await setTag(db, await adm.actor(), mo.id, 'saq', true)).ok);
+  assert.deepEqual((await mo.actor()).tags, ['saq']);
+  // a holder cannot pass it on
+  assert.match((await setTag(db, await mo.actor(), con.id, 'saq', true)).error, /Only admins/);
+  const page = await (await handle(req('/people', { cookie: adm.cookie }), env)).text();
+  assert.match(page, /Remove SAQ marker/);
+  assert.match(page, /Give SAQ marker/);
+  assert.ok((await setTag(db, await adm.actor(), mo.id, 'saq', false)).ok);
+  assert.deepEqual((await mo.actor()).tags, []);
+  assert.deepEqual(all("SELECT action || ':' || detail a FROM audit WHERE action LIKE 'tag-%' ORDER BY id").map((r) => r.a),
+    ['tag-add:saq', 'tag-remove:saq']);
+});

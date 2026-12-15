@@ -9,7 +9,8 @@
   member-row sync built but off (`FIREBASE_SYNC` empty) until each app's own step turns it on.
 
 ## Waiting on the owners
-- Nothing recorded here yet.
+- Apply `migrations/0006_saq_tag.sql` (`npx wrangler@4 d1 migrations apply ntf-id --remote`) before the SAQ marker
+  tag PR is merged: until then giving the tag fails at the database.
 
 ## Next
 1. Baby MO faculty page, then Journal club, sign in through `firebaseToken` and turn their row sync on.
@@ -24,3 +25,5 @@
 
 ## Decisions
 - Dated decisions go here, newest last.
+- 15 Dec 2026: an SAQ marker tag (`saq`), given by admins only, lets a member below resident (MOPEX, or not yet
+  added) use the SAQ marker; resident and above keep it by level.
