@@ -134,8 +134,8 @@ test('an invite holding a tag says why it cannot be undone and who can take the 
   assert.match(html, /take the tag off first/);
   const res = await handle(req('/people', { method: 'POST', cookie: sam.cookie, form: { do: 'undo', id: String(nid) } }), env);
   const t = await res.text();
-  assert.match(t, /Baby MO faculty: any faculty member/);
-  assert.match(t, /Journal club: an admin/);
+  assert.match(t, /Ask an admin to remove Journal club, MO guide editor or Handbook editor/);
+  assert.match(t, /Baby MO faculty can also remove the faculty tag/);
 });
 
 test('the database failing in the middle of a People page change gives a press-again page, not a bare error', async () => {

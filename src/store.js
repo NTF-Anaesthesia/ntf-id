@@ -1,7 +1,7 @@
 // Members and sessions in D1. Every function takes the D1 binding first.
 
 export const LEVELS = ['none', 'mopex', 'resident', 'senior', 'consultant'];
-export const TAGS = ['journalclub', 'babymo-faculty'];
+export const TAGS = ['journalclub', 'babymo-faculty', 'mo-editor', 'handbook-editor'];
 export const DAY_MS = 24 * 3600 * 1000;
 export const SESSION_TTL_MS = 400 * DAY_MS;
 export const RENEW_AFTER_MS = 30 * DAY_MS;

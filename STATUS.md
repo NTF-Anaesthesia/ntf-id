@@ -15,6 +15,8 @@
 1. Baby MO faculty page, then Journal club, sign in through `firebaseToken` and turn their row sync on.
 
 ## Recently done
+- 24 Dec 2026: Track 1B adds admin-managed MO guide editor and Handbook editor tags to People and session lookup.
+  The schema change is in migration 0006.
 - 6 Dec 2026: repo created and filled from the template.
 - 6 Dec 2026: sign-in test Worker (`src/index.js`): desktop Chrome sign-in passed, cookie reached a second subdomain.
 - 6 Dec 2026: real sign-in service replaces the test Worker (D1 `ntf-id`, unit tests, live check with bots).

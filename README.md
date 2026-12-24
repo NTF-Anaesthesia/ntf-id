@@ -38,7 +38,8 @@ const who = await env.ID.session(request.headers.get('Cookie'));   // or pass th
 - `level`: `none` (signed in, not added), `mopex` (MOPEX MO, below resident), `resident`, `senior` (senior resident),
   `consultant` (AC and above). `rank` is the level's place in that list and shifts when a level is added: apps
   should check `level` by name, e.g. "Senior resident and above" is `['senior', 'consultant'].includes(who?.level)`.
-- `tags`: extra access beside the level, sorted: `journalclub`, `babymo-faculty`.
+- `tags`: extra access beside the level, sorted alphabetically. Supported tags are `journalclub`,
+  `babymo-faculty`, `mo-editor` (MO guide editor) and `handbook-editor` (Handbook editor).
 - `admin`: true for the site's admins.
 - `bot`: true only for the test door's bot members (made-up `example.com` addresses).
 - `env.ID.sessionAndCookie(cookie)` returns `{ who, setCookie }`. `setCookie` is a `Set-Cookie` value when the
