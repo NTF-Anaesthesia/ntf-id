@@ -120,5 +120,5 @@ test('Add a colleague says what someone not added sees, and what a tag is', asyn
   const sam = await member('sam@example.com', 'senior');
   const html = await (await handle(req('/people', { cookie: sam.cookie }), env)).text();
   assert.match(html, /sees only the open pages/);
-  assert.match(html, /Tags \(Journal club, Baby MO faculty\) open those\s+apps/);
+  assert.match(html, /Tags grant extra access alongside a member's level/);
 });

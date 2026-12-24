@@ -18,7 +18,9 @@ Lasting rules live in `AGENTS.md`. Points worth remembering (how to test, gotcha
   live row per email); an invite can be undone only by its maker and only until the colleague signs in after it
   (a fresh row is marked removed, a raised row goes back to `none`); level, admin and removal are admin-only and never
   on yourself; removal deletes the member's sessions and tags at once; Journal club tag by admins, Baby MO faculty by
-  any holder or an admin. Every change is a row in `audit`. No mail is sent: the inviter copies a WhatsApp message.
+  any holder or an admin. Only admins give or remove the MO guide editor and Handbook editor tags. Those editor
+  tags are returned by session lookup. Firebase sync and token calls use only the two app tags. Every change is
+  recorded in `audit`. No mail is sent: the inviter copies a WhatsApp message.
   `tools/seed-member.mjs` stays for bootstrapping an admin. Never commit the emails used.
 - Looks: the NTF kit `https://design.anantf.com/v1/app.css` (the only outside load: the CSP allows its styles, fonts
   and images; no outside script). `design.anantf.com` is the maintainers' own `ntf-design` Worker, already a trusted

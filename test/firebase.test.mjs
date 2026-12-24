@@ -130,6 +130,31 @@ test('token: refused with no session, without the tag, for an unknown app, or wh
   assert.equal(g.calls.length, 0, 'nothing asked of Google for a refusal');
 });
 
+test('editor tags skip Firebase row sync and give no Firebase token access', async () => {
+  const admin = await member('admin@example.com', 'consultant', { admin: true });
+  const editor = await member('editor@example.com', 'resident');
+  const tags = ['mo-editor', 'handbook-editor'];
+  for (const tag of tags) {
+    assert.equal((await post(admin.cookie, { do: 'tag-on', id: editor.id, tag })).status, 303);
+  }
+  const who = await editor.who();
+  for (const tag of tags) {
+    assert.deepEqual(await firebaseToken(env, who, tag), { error: 'unknown-app' });
+  }
+  for (const app of ['babymo', 'journalclub']) {
+    assert.deepEqual(await firebaseToken(env, who, app), { error: 'no-tag' });
+  }
+  for (const tag of tags) {
+    const grant = raw('SELECT row_pending, row_keys, fb_uid FROM grants WHERE member = ? AND tag = ?', editor.id, tag);
+    assert.deepEqual({ ...grant }, { row_pending: 1, row_keys: null, fb_uid: null });
+  }
+
+  assert.equal((await post(admin.cookie, { do: 'tag-off', id: editor.id, tag: 'mo-editor' })).status, 303);
+  assert.equal((await post(admin.cookie, { do: 'remove', id: editor.id })).status, 303);
+  assert.deepEqual(g.calls, []);
+  assert.equal(raw("SELECT count(*) AS n FROM audit WHERE action LIKE 'firebase-%'").n, 0);
+});
+
 test('token: RS256, one hour, for the existing user found by lower-case email, signed by that project', async () => {
   g.users['jc-test'] = [{ localId: 'old-uid-7', email: 'jo@example.com' }];
   const jo = await member('jo@example.com', 'resident', { tags: ['journalclub'] });

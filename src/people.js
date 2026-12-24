@@ -19,8 +19,7 @@ const rankOf = (level) => LEVELS.indexOf(level);
 const TEST_DOMAIN = '@example.com';
 export const isTestAddress = (email) => String(email || '').toLowerCase().endsWith(TEST_DOMAIN);
 export const BOT_ONLY = 'Test members can act only on test addresses.';
-// Who can take each tag off, in the words the page uses.
-export const TAG_OFF_WHO = 'Journal club: an admin; Baby MO faculty: any faculty member';
+export const TAG_OFF_WHO = 'Ask an admin to remove Journal club, MO guide editor or Handbook editor. Baby MO faculty can also remove the faculty tag.';
 function botRule(actor, row) {
   if (actor && actor.bot) return isTestAddress(row.email) ? null : BOT_ONLY;
   return row.bot ? 'Test members cannot be changed here.' : null;
@@ -35,7 +34,7 @@ export function inviteLevels(actor) {
 
 export function canGiveTag(actor, tag) {
   if (!actor || !TAGS.includes(tag)) return false;
-  if (actor.admin) return true;
+  if (actor.admin === true) return true;
   return tag === 'babymo-faculty' && actor.tags.includes('babymo-faculty');
 }
 
@@ -113,7 +112,7 @@ export async function undoInvite(db, actor, memberId, now = Date.now()) {
   if (botWhy) return { error: botWhy };
   // Tags (and any app row that hangs on them) are taken off first, on purpose, by whoever may.
   if (await holdsTag(db, row.id)) {
-    return { error: `That colleague holds a tag, so the invite cannot be undone: the tag comes off first (${TAG_OFF_WHO}).` };
+    return { error: `That colleague holds a tag, so the invite cannot be undone: the tag comes off first. ${TAG_OFF_WHO}` };
   }
   if (await inviteUsed(db, row)) return { error: 'That colleague has already signed in; ask an admin.' };
   if (await changedByAdmin(db, row)) return { error: 'An admin has changed that member since; ask an admin.' };
@@ -206,13 +205,16 @@ export async function removeMember(db, actor, memberId, now = Date.now(), { befo
 // the member holds the tag now); an { error } from it leaves the tag as it was.
 export async function setTag(db, actor, memberId, tag, on, now = Date.now(), { before } = {}) {
   if (!canGiveTag(actor, tag)) {
-    return { error: tag === 'journalclub' ? 'Only admins give the Journal club tag.' : 'Only Baby MO faculty or admins can do that.' };
+    if (TAGS.includes(tag) && tag !== 'babymo-faculty') {
+      return { error: 'Only admins can give or remove this tag.' };
+    }
+    return { error: 'Only Baby MO faculty or admins can do that.' };
   }
   const row = await liveRow(db, memberId);
   if (!row) return { error: 'No such member.' };
   const botWhy = botRule(actor, row);
   if (botWhy) return { error: botWhy };
-  if (!on && row.id === actor.id) return { error: 'You cannot take your own tag; ask another faculty member or an admin.' };
+  if (!on && row.id === actor.id) return { error: 'You cannot take your own tag. Ask an admin or, for Baby MO faculty, another faculty member.' };
   if (!on && tag === 'babymo-faculty' && row.admin === 1 && !actor.admin) {
     return { error: 'Only an admin can take Baby MO faculty from an admin.' };
   }

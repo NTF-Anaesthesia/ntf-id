@@ -189,6 +189,68 @@ test('tags: Journal club by admins only; Baby MO faculty by any holder', async (
     ['tag-add:babymo-faculty', 'tag-add:journalclub', 'tag-add:babymo-faculty', 'tag-remove:babymo-faculty']);
 });
 
+const EDITOR_TAGS = [
+  ['mo-editor', 'MO guide editor'],
+  ['handbook-editor', 'Handbook editor'],
+];
+
+test('admins can give and remove editor tags on People, with audit and current session tags', async () => {
+  const admin = await member('admin@example.com', 'consultant', { admin: true });
+  const editor = await member('editor@example.com', 'resident');
+  const page = async () => (await handle(req('/people', { cookie: admin.cookie }), env)).text();
+  const change = async (action, tag) => {
+    const res = await handle(req('/people', {
+      method: 'POST', cookie: admin.cookie, form: { do: action, id: editor.id, tag },
+    }), env);
+    assert.equal(res.headers.get('Location'), `${ID}/people?ok=tag`);
+    assert.equal(res.status, 303);
+  };
+
+  const before = await page();
+  for (const [tag, label] of EDITOR_TAGS) {
+    assert.ok(before.includes(`Give ${label}</button>`));
+    await change('tag-on', tag);
+  }
+  assert.deepEqual((await editor.actor()).tags, ['handbook-editor', 'mo-editor']);
+
+  const after = await page();
+  for (const [tag, label] of EDITOR_TAGS) {
+    assert.ok(after.includes(`Remove ${label}</button>`));
+    assert.ok(after.includes(`app-badge--ok">${label}</span>`));
+    await change('tag-off', tag);
+  }
+  assert.deepEqual((await editor.actor()).tags, []);
+  const logs = all('SELECT actor, target, action, detail FROM audit ORDER BY id');
+  const expected = ['tag-add', 'tag-remove'].flatMap((action) => EDITOR_TAGS.map(([detail]) => ({
+    actor: admin.id, target: editor.id, action, detail,
+  })));
+  assert.deepEqual(logs.map((row) => ({ ...row })), expected);
+});
+
+test('non-admins at every level, including Baby MO faculty, cannot give or remove editor tags', async () => {
+  const editor = await member('editor@example.com', 'resident', { tags: EDITOR_TAGS.map(([tag]) => tag) });
+  const colleague = await member('colleague@example.com', 'resident');
+  for (const level of ['consultant', 'senior', 'resident', 'mopex', 'none']) {
+    for (const faculty of [false, true]) {
+      const person = await member(`${level}-${faculty}@example.com`, level, {
+        tags: faculty ? ['babymo-faculty'] : [],
+      });
+      const actor = await person.actor();
+      for (const [tag] of EDITOR_TAGS) {
+        assert.match((await setTag(db, actor, colleague.id, tag, true)).error, /Only admins/);
+        assert.match((await setTag(db, actor, editor.id, tag, false)).error, /Only admins/);
+      }
+    }
+  }
+  const truthyAdmin = { ...await colleague.actor(), admin: 1 };
+  for (const [tag] of EDITOR_TAGS) {
+    assert.match((await setTag(db, truthyAdmin, editor.id, tag, false)).error, /Only admins/);
+  }
+  assert.deepEqual((await editor.actor()).tags, ['handbook-editor', 'mo-editor']);
+  assert.deepEqual((await colleague.actor()).tags, []);
+  assert.equal(all('SELECT * FROM audit').length, 0);
+});
+
 test('the WhatsApp message names the level, the address and the Google account', () => {
   const msg = inviteMessage({ name: 'Sam Teo', email: 'sam@example.com' }, { email: 'tia@example.com', level: 'senior' });
   assert.match(msg, /Senior resident/);
